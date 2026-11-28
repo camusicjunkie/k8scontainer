@@ -76,7 +76,8 @@ echo "== Gateway API CRDs ($mgmt/gatewayapi)"
 # The v1.7+ bundle's safe-upgrades policy refuses changing channel; a cluster on
 # the other channel drops it first, and the vendored bundle brings it back.
 want=$(sed -n 's/^ *gateway\.networking\.k8s\.io\/channel: //p' "$mgmt/gatewayapi/crds.yaml" | head -1)
-have=$(k get crd gateways.gateway.networking.k8s.io -o jsonpath='{.metadata.annotations.gateway\.networking\.k8s\.io/channel}' 2>/dev/null)
+# None yet on a new cluster, which set -e must not take for a failure.
+have=$(k get crd gateways.gateway.networking.k8s.io -o jsonpath='{.metadata.annotations.gateway\.networking\.k8s\.io/channel}' 2>/dev/null || true)
 if [[ -n $have && $have != "$want" ]]; then
     k delete validatingadmissionpolicybinding,validatingadmissionpolicy safe-upgrades.gateway.networking.k8s.io --ignore-not-found >/dev/null
 fi
@@ -103,7 +104,18 @@ spec:
   cluster:
     type: kubernetes
     size: small
-    networkPolicy: false
+    networkPolicy: true
+  # As the Management Cluster's FluxInstance: a runtime fact missing from
+  # flux-runtime-info fails the sync instead of rendering empty.
+  kustomize:
+    patches:
+      - target:
+          kind: Deployment
+          name: kustomize-controller
+        patch: |
+          - op: add
+            path: /spec/template/spec/containers/0/args/-
+            value: --feature-gates=CancelHealthCheckOnNewRevision=true,StrictPostBuildSubstitutions=true
 EOF
 k -n flux-system wait fluxinstance/flux --for=condition=Ready --timeout 300s
 
@@ -152,8 +164,27 @@ if [[ -n ${GIT_URL:-} ]]; then
     echo "== Flux sync from $GIT_URL ${GIT_BRANCH:?}"
     mkdir -p "$state"
     [[ -f $state/id_rsa ]] || ssh-keygen -q -t rsa -b 2048 -N '' -C test-smartcard -f "$state/id_rsa"
-    k -n flux-system create secret generic devc-git-read --from-literal=username="${GIT_USER:?}" \
+    # Objects by the names this script used before it followed the Gitops
+    # repository's, on a cluster set up then.
+    k -n flux-system delete gitrepository k8scontainer --ignore-not-found >/dev/null
+    k -n flux-system delete secret devc-git-read --ignore-not-found >/dev/null
+    k -n devcontainer delete gitrepository k8scontainer-push --ignore-not-found >/dev/null 2>&1 || true
+    k -n devcontainer delete secret devc-git-push --ignore-not-found >/dev/null 2>&1 || true
+    k -n flux-system create secret generic devcontainer-git --from-literal=username="${GIT_USER:?}" \
         --from-literal=password="${GIT_TOKEN:?}" --dry-run=client -o yaml | k apply -f - >/dev/null
+    k -n flux-system create secret generic devcontainer-git-push --from-literal=username="$GIT_USER" \
+        --from-literal=password="${GIT_PUSH_TOKEN:-$GIT_TOKEN}" --dry-run=client -o yaml | k apply -f - >/dev/null
+    # flux-runtime-info as bootstrap writes it: every fact tests/site/facts.env
+    # lists, with kind's values; an unset one is written empty, as there.
+    declare -A fact=(
+        [HARBOR_REGISTRY]=$registry [HARBOR_PROJECT]=$harbor_project [DEVCONTAINER_POD_CIDR]=10.244.0.0/16
+        [DEVCONTAINER_SITE_ENV_B64]=$(base64 -w0 "$here/../site/site.env")
+        [DEVCONTAINER_SITE_CA_B64]=$(base64 -w0 "$here/../site/site-ca.crt"))
+    literals=()
+    while IFS='=' read -r key _; do
+        literals+=("--from-literal=$key=${fact[$key]:-}")
+    done < <(grep -E '^[A-Z0-9_]+=' "$here/../site/facts.env")
+    k -n flux-system create configmap flux-runtime-info "${literals[@]}" --dry-run=client -o yaml | k apply -f - >/dev/null
     # As the Gitops repository's devcontainer.yaml does: it owns the
     # Devcontainer Namespace (the manifests don't), puts harbor-pull on its
     # default ServiceAccount (the Pods use it) with no API token, and gives the
@@ -164,15 +195,9 @@ if [[ -n ${GIT_URL:-} ]]; then
         --dry-run=client -o yaml | k apply -f - >/dev/null
     k -n devcontainer patch serviceaccount default --type merge \
         -p '{"automountServiceAccountToken":false,"imagePullSecrets":[{"name":"harbor-pull"}]}' >/dev/null
-    k -n devcontainer create secret generic devc-git-push --from-literal=username="$GIT_USER" \
-        --from-literal=password="${GIT_PUSH_TOKEN:-$GIT_TOKEN}" --dry-run=client -o yaml | k apply -f - >/dev/null
     TEST_PUBKEY=$(cat "$state/id_rsa.pub")
-    SITE_ENV_B64=$(base64 -w0 "$here/../site/site.env")
-    SITE_CA_B64=$(base64 -w0 "$here/../site/site-ca.crt")
-    export GIT_URL GIT_BRANCH GIT_PUSH_BRANCH=${GIT_PUSH_BRANCH:-$GIT_BRANCH-image-updates} \
-        REGISTRY=$registry HARBOR_PROJECT=$harbor_project TEST_PUBKEY SITE_ENV_B64 SITE_CA_B64
-    envsubst '$GIT_URL $GIT_BRANCH $GIT_PUSH_BRANCH $REGISTRY $HARBOR_PROJECT $TEST_PUBKEY $SITE_ENV_B64 $SITE_CA_B64' \
-        <"$here/flux.yaml" | k apply -f -
+    export GIT_URL GIT_BRANCH GIT_PUSH_BRANCH=${GIT_PUSH_BRANCH:-$GIT_BRANCH-image-updates} TEST_PUBKEY
+    envsubst '$GIT_URL $GIT_BRANCH $GIT_PUSH_BRANCH $TEST_PUBKEY' <"$here/flux.yaml" | k apply -f -
     k -n flux-system wait kustomization/devcontainer --for=condition=Ready --timeout 300s
 fi
 
