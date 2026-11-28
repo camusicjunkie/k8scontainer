@@ -11,3 +11,14 @@
 - [ ] `tests/kind/up.sh` builds the cluster from Gitops `main` (a checkout or `GITOPS_DIR` at `origin/main`), with a fresh pair of throwaway branches on the lab GitLab
 - [ ] Every difference between `tests/kind/flux.yaml` and Gitops `main`'s devcontainer ResourceSet is either brought in line or recorded as a decision here
 - [ ] `tests/cluster-live.sh` passes
+
+## Comments
+
+**Found (2026-11-28), `tests/kind/flux.yaml` and `up.sh` against Gitops `main`'s `resourcesets/devcontainer.yaml` and `flux-system/instance.yaml`:**
+
+- **Push source's namespace.** Gitops puts the push GitRepository (`devcontainer-push`) in `flux-system`, and the ImageUpdateAutomation in `devcontainer` reaches it across namespaces (`multitenant: false` allows it). The kind mirror keeps its push source beside the automation, so the cross-namespace reference is never tested.
+- **Strict substitution.** Gitops runs kustomize-controller with `StrictPostBuildSubstitutions=true` (and `CancelHealthCheckOnNewRevision=true`), so a missing runtime fact fails the sync. The kind FluxInstance sets no feature gates, so a fact missing from the substitutions would pass on kind.
+- **Runtime facts' source.** Gitops substitutes from the `flux-runtime-info` ConfigMap (`substituteFrom`); kind lists them inline (`substitute`).
+- **`wait`.** Gitops's Kustomization has no `wait: true` (on purpose, per its comment); kind's has it. Check what `tests/cluster-live.sh` relies on before changing it.
+- **Names and message.** Gitops: GitRepositories `devcontainer`/`devcontainer-push`, commit message `chore(images): update the Standard Image tag [skip ci]`. Kind: `k8scontainer`/`k8scontainer-push`, `chore(images): update automated image tags [skip ci]`. `tests/cluster-live.sh` names `gitrepository/k8scontainer-push`.
+- **Not mirrored, expected:** `harbor-ca` (the kind registry is plain HTTP), the `istiod` HelmRelease dependency (up.sh installs Istio from rendered charts), branches `main`/`image-updates` (kind uses throwaway branches).

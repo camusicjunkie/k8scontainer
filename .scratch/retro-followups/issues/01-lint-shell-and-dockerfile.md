@@ -9,7 +9,7 @@
 - [x] shellcheck runs at warning severity on every shell script in the repository, including the extensionless scripts in the image's root filesystem (found by their shebang, not their name)
 - [x] hadolint runs on the Standard Image's Dockerfile, at the same version the Dockerfile's `HADOLINT_IMAGE` pins (older versions reject `ADD --checksum`); the version is read from that pin, not typed again
 - [x] In `tests/all.sh`, each linter is a seam that runs when its tool is present and reports SKIP otherwise, as the other seams do
-- [ ] The pipeline runs both linters in its `checks` stage from pinned images, so CI never skips them **[unverified]** (e2e section 11: the linter jobs on a GitLab runner)
+- [x] The pipeline runs both linters in its `checks` stage from pinned images, so CI never skips them
 - [x] Every current finding is fixed, or ignored inline with its reason. On 2026-11-26 shellcheck 0.10.0 reported 15 warnings (SC2034, SC2120, SC2154, SC2155, SC2206) and hadolint 2.15.1 reported DL3066
 - [x] `tests/all.sh --files` passes
 
@@ -35,3 +35,5 @@
 - `tests/repo.py` checks the final stage's `USER 1000:1000` against the ResourceSet's `runAsUser` and `runAsGroup` (seen red with `runAsGroup: 1001`).
 
 **After merging the pin updater (2026-11-27):** `release/update-pins.py` (PR #3) moved `HADOLINT_IMAGE` but not the `hadolint` job's image, so a bump would have failed `tests/ci.py` until the job was edited by hand. The script now rewrites `.gitlab-ci.yml` as well: the `hadolint` group moves the job's image with `HADOLINT_IMAGE`, and a new `shellcheck` group moves the `shellcheck` job's image to `koalaman/shellcheck`'s newest release. `tests/update-pins.py` covers both, with real recordings of the shellcheck release list and the `v0.11.0` digest. A live run on a copy of the tree found hadolint current and would move shellcheck from 0.10.0 to 0.11.0. The pin itself is left at 0.10.0 for the Release to move.
+
+**On a GitLab runner (2026-11-28, lab-catch-up ticket 02):** the lab GitLab's pipeline 347 on `main` (23c7733) ran `shellcheck` and `hadolint` in stage `test`, both green: git installed by `apk add`, the `tests/lint-scripts.sh` `ok` line, `shellcheck 0.10.0 on 39 scripts` (39 = `sh tests/lint.sh scripts | wc -l`), `hadolint 2.15.1 on image/Dockerfile`. Pipeline 348, on a lab-only scratch branch with `local x=$(false)` in `tests/all.sh` and `RUN cd /tmp` in `image/Dockerfile`, failed both: SC2155 and DL3003. The branch is deleted. `docs/e2e-checklist.md` section 11 stays to run on the Connected Side's GitLab.
