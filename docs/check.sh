@@ -70,6 +70,24 @@ while read -r p; do
 done < <(grep -o '`[^`]*`' AGENTS.md | tr -d '`' | sort -u)
 ((${#gitops_skipped[@]})) && echo "SKIP AGENTS.md's Gitops repository paths (no checkout at $gitops; set GITOPS_DIR): ${gitops_skipped[*]}"
 
+# The Management Cluster paths the docs and tests cite, against Gitops main:
+# the checkout's origin/main where it has one, so a checkout left on an old
+# branch does not hide a move; its working tree otherwise.
+gitops_main_has() { # gitops_main_has PATH
+    if git -C "$gitops" rev-parse -q --verify origin/main >/dev/null 2>&1; then
+        git -C "$gitops" cat-file -e "origin/main:$1" 2>/dev/null
+    else
+        [[ -e $gitops/$1 ]]
+    fi
+}
+if [[ -d $gitops ]]; then
+    while IFS=: read -r f p; do
+        gitops_main_has "$p" || bad "$f cites a Gitops repository path missing from its main: $p"
+    done < <(git grep -oE 'clusters/management(/[A-Za-z0-9._-]+)*' -- README.md docs tests ':!tests/update-pins' | sort -u)
+else
+    echo "SKIP the Gitops repository paths the docs and tests cite (no checkout at $gitops; set GITOPS_DIR)"
+fi
+
 # Shipped commands the docs name, by their bare names.
 for c in secrets with-secrets klogin devc-selftest devc-sshd devc-ca-refresh; do
     [[ -e image/rootfs/usr/local/bin/$c ]] || bad "no image command $c"
