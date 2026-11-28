@@ -33,10 +33,10 @@ crane() { docker run --rm --network "$network" gcr.io/go-containerregistry/crane
 
 reconcile() {  # ask Flux to act now rather than at its next interval
     local at; at=$(date +%s)
-    k -n flux-system annotate gitrepository/k8scontainer kustomization/devcontainer \
+    k -n flux-system annotate gitrepository/devcontainer gitrepository/devcontainer-push kustomization/devcontainer \
         reconcile.fluxcd.io/requestedAt="$at" --overwrite >/dev/null
     k -n $ns annotate imagerepository/devcontainer-standard imageupdateautomation/devcontainer \
-        gitrepository/k8scontainer-push resourcesetinputprovider/roster resourceset/devcontainer reconcile.fluxcd.io/requestedAt="$at" --overwrite >/dev/null 2>&1
+        resourcesetinputprovider/roster resourceset/devcontainer reconcile.fluxcd.io/requestedAt="$at" --overwrite >/dev/null 2>&1
 }
 until_true() {  # until_true SECONDS COMMAND: retries, reconciling Flux each time
     local end=$((SECONDS + $1)); shift
@@ -49,11 +49,11 @@ until_true() {  # until_true SECONDS COMMAND: retries, reconciling Flux each tim
 # never onto a command line.
 merge_updates() {  # merge_updates TAG
     local url branch push
-    url=$(k -n flux-system get gitrepository k8scontainer -o jsonpath='{.spec.url}')
-    branch=$(k -n flux-system get gitrepository k8scontainer -o jsonpath='{.spec.ref.branch}')
+    url=$(k -n flux-system get gitrepository devcontainer -o jsonpath='{.spec.url}')
+    branch=$(k -n flux-system get gitrepository devcontainer -o jsonpath='{.spec.ref.branch}')
     push=$(k -n $ns get imageupdateautomation devcontainer -o jsonpath='{.spec.git.push.branch}')
-    GIT_USER=$(k -n $ns get secret devc-git-push -o jsonpath='{.data.username}' | base64 -d) \
-    GIT_PASS=$(k -n $ns get secret devc-git-push -o jsonpath='{.data.password}' | base64 -d) \
+    GIT_USER=$(k -n flux-system get secret devcontainer-git-push -o jsonpath='{.data.username}' | base64 -d) \
+    GIT_PASS=$(k -n flux-system get secret devcontainer-git-push -o jsonpath='{.data.password}' | base64 -d) \
     docker run --rm --network "$network" --entrypoint sh -e GIT_USER -e GIT_PASS \
         -e URL="$url" -e BRANCH="$branch" -e PUSH="$push" -e TAG="$1" alpine/git:v2.49.1 -c '
         cred="!f() { echo username=\$GIT_USER; echo password=\$GIT_PASS; }; f"
