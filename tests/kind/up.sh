@@ -9,13 +9,13 @@
 # - Flux with the image controllers (Flux Operator + FluxInstance),
 # - the Gateway API CRDs the Gitops repository vendors for the Management
 #   Cluster (GITOPS_DIR/clusters/management/gatewayapi, standard channel),
-# - Istio gateway-only, at the version GITOPS_DIR/clusters/management/istio.yaml
+# - Istio gateway-only, at the version GITOPS_DIR/clusters/management/resourcesets/istio.yaml
 #   pins, as that file installs it: istio-base and istiod with no mesh, pulling
 #   from a Harbor-style mirror path (global.hub) with harbor-pull, so the
 #   Devcontainer Namespace's Gateway is programmed. Its LoadBalancer stays
 #   pending; tests reach its Service by port-forward.
 # - No Kyverno: the Management Cluster runs none. As the Gitops repository's
-#   clusters/management/devcontainer.yaml does, harbor-pull is put in
+#   clusters/management/resourcesets/devcontainer.yaml does, harbor-pull is put in
 #   istio-system and in the Devcontainer Namespace, on its default
 #   ServiceAccount, and the Roster names REGISTRY directly (tests/kind/flux.yaml
 #   substitutes it as a runtime fact), so nothing rewrites images.
@@ -45,9 +45,9 @@ for t in kind kubectl flux-operator docker envsubst; do
     command -v "$t" >/dev/null || { echo "missing: $t"; exit 1; }
 done
 mgmt=$gitops/clusters/management
-[[ -f $mgmt/istio.yaml && -f $mgmt/gatewayapi/crds.yaml ]] \
-    || { echo "GITOPS_DIR has no clusters/management/istio.yaml and gatewayapi/crds.yaml (camusicjunkie/Gitops#3): $gitops"; exit 1; }
-istio=$(sed -n 's/^ *tag: "\([^"]*\)".*/\1/p' "$mgmt/istio.yaml" | sort -u)
+[[ -f $mgmt/resourcesets/istio.yaml && -f $mgmt/gatewayapi/crds.yaml ]] \
+    || { echo "GITOPS_DIR has no clusters/management/resourcesets/istio.yaml and gatewayapi/crds.yaml (camusicjunkie/Gitops#5): $gitops"; exit 1; }
+istio=$(sed -n 's/^ *tag: "\([^"]*\)".*/\1/p' "$mgmt/resourcesets/istio.yaml" | sort -u)
 [[ $istio != *$'\n'* ]] || { echo "GITOPS_DIR's istio.yaml pins more than one Istio version: $istio"; exit 1; }
 [[ $istio =~ ^1\.([0-9]+)\. ]] && ((BASH_REMATCH[1] >= 31)) \
     || { echo "GITOPS_DIR pins Istio $istio; TCPRoute v1 needs 1.31 or later: $gitops"; exit 1; }

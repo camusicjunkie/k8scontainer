@@ -8,7 +8,7 @@ Record the date, the Release version, who ran it, the result of every step and a
 
 ## Setup
 
-- **Management Cluster** on the Disconnected Side with Flux (including the image controllers and an ImageUpdateAutomation for this repository in the `devcontainer` namespace, pushing to `image-updates` with its own write credential; see the Release Owner guide), no Kyverno, Istio (a gateway only; no mesh is needed) and the Gateway API CRDs, standard channel v1.7.0, and Istio 1.31 or later, as the Gitops repository's `clusters/management/istio.yaml` installs them.
+- **Management Cluster** on the Disconnected Side with Flux (including the image controllers and an ImageUpdateAutomation for this repository in the `devcontainer` namespace, pushing to `image-updates` with its own write credential; see the Release Owner guide), no Kyverno, Istio (a gateway only; no mesh is needed) and the Gateway API CRDs, standard channel v1.7.0, and Istio 1.31 or later, as the Gitops repository's `clusters/management/resourcesets/istio.yaml` installs them.
 - **Two test admins** on the Roster, with real smartcards, different ports. Call them A and B.
 - **A Workstation** with the Windows OpenSSH agent holding the card's keys, and the Release's Workstation pack.
 - **Two Releases** already imported (the one under test and the one before it), for sections 7 and 9. Have kubectl access to the Management Cluster for the checks that say so.

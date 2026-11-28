@@ -168,7 +168,7 @@ The Pod runs as UID 1000 with all capabilities dropped, no privilege escalation,
 
 ### How this repository reaches the cluster
 
-The clusters' Flux setup lives in the Gitops repository (`camusicjunkie/Gitops`): its `clusters/management/devcontainer.yaml` ResourceSet owns the Devcontainer Namespace and holds the GitRepositories, the ImageUpdateAutomation and the Kustomization that syncs `manifests/devcontainer` with `postBuild.substituteFrom: flux-runtime-info`. [`tests/kind/flux.yaml`](tests/kind/flux.yaml) is a smaller working example of the same, with the test values in `postBuild.substitute`.
+The clusters' Flux setup lives in the Gitops repository (`camusicjunkie/Gitops`): its `clusters/management/resourcesets/devcontainer.yaml` ResourceSet owns the Devcontainer Namespace and holds the GitRepositories, the ImageUpdateAutomation and the Kustomization that syncs `manifests/devcontainer` with `postBuild.substituteFrom: flux-runtime-info`. [`tests/kind/flux.yaml`](tests/kind/flux.yaml) is a smaller working example of the same, with the test values in `postBuild.substitute`.
 
 The automation must live in `devcontainer`, because an automation only applies ImagePolicies in its own namespace. It holds push credentials, which is why it isn't in this repository.
 
@@ -189,7 +189,7 @@ Write a new one as a variable here, add it to `tests/site/facts.env` and this ta
 What else the Gitops repository supplies on the Management Cluster:
 
 - **No Kyverno.** The Management Cluster runs no Kyverno, so nothing rewrites images or copies Secrets: the Roster's `imageRepository` names the Registry directly, and the Gitops ResourceSet copies `harbor-pull` and `harbor-ca` into the Devcontainer Namespace and puts `harbor-pull` on its default ServiceAccount, which the Pods use. `tests/kind/up.sh` does the same, without Kyverno, so the live seam runs under the same admission as the cluster.
-- **Istio** (`gatewayClassName: istio`, from the Gitops repository's `clusters/management/istio.yaml`) programs the Gateway: a gateway deployment behind one LoadBalancer IP that forwards each listener's TCP to its admin's Service. No mesh is needed; the Devcontainer Namespace does not join ambient or take sidecars. It needs Istio 1.31 or later, which reads TCPRoute at `v1` (GA in the Gateway API standard channel since v1.6.0); Istio 1.30 read only `v1alpha2`, which the standard channel no longer serves. The Gitops repository's `clusters/management/istio.yaml` installs it. `gateway-options.yaml` sets the `seccompProfile` that Pod Security `restricted` requires on the gateway Deployment Istio generates.
+- **Istio** (`gatewayClassName: istio`, from the Gitops repository's `clusters/management/resourcesets/istio.yaml`) programs the Gateway: a gateway deployment behind one LoadBalancer IP that forwards each listener's TCP to its admin's Service. No mesh is needed; the Devcontainer Namespace does not join ambient or take sidecars. It needs Istio 1.31 or later, which reads TCPRoute at `v1` (GA in the Gateway API standard channel since v1.6.0); Istio 1.30 read only `v1alpha2`, which the standard channel no longer serves. The Gitops repository's `clusters/management/resourcesets/istio.yaml` installs it. `gateway-options.yaml` sets the `seccompProfile` that Pod Security `restricted` requires on the gateway Deployment Istio generates.
 
 ## 5. How an admin connects
 
