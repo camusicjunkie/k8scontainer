@@ -108,7 +108,7 @@ Run at the start of the Release, on the Connected Side, before the build the sec
 
 ## 11. The pipeline's linter jobs
 
-On the Connected Side's GitLab, not the Disconnected Side: `tests/ci.py` checks the `shellcheck` and `hadolint` jobs in `.gitlab-ci.yml`, but they have only run in local Docker, never on the real runner. Run this once, and again when either job's image or `tests/lint.sh` changes.
+On the Connected Side's GitLab, not the Disconnected Side: `tests/ci.py` checks the `shellcheck` and `hadolint` jobs in `.gitlab-ci.yml`. Both items passed on the local lab GitLab's docker-executor runner on 2026-11-28 (pipelines 347 and 348), not yet on the real runner. Run this once, and again when either job's image or `tests/lint.sh` changes.
 
 - [ ] **[unverified]** A pipeline on any branch runs `shellcheck` and `hadolint` in stage `test`, both green. The `shellcheck` log shows `apk add` installing git, the `ok` line from `tests/lint-scripts.sh`, and `shellcheck 0.10.0 on <n> scripts`, where `<n>` equals `sh tests/lint.sh scripts | wc -l` on that commit. The `hadolint` log shows `hadolint 2.15.1 on image/Dockerfile`, the release `image/Dockerfile`'s `HADOLINT_IMAGE` pins.
 - [ ] **[unverified]** Each job fails its pipeline on a finding: on a scratch branch, add `local x=$(false)` inside a function of any bash script (shellcheck SC2155, a warning) and `RUN cd /tmp` to `image/Dockerfile` (hadolint DL3003). Both jobs go red. Delete the branch afterwards.
