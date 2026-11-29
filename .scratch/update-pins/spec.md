@@ -1,6 +1,6 @@
 # Spec: Updating the Standard Image's pins
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 ## Problem Statement
 
