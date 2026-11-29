@@ -1,6 +1,6 @@
 # Spec: In-cluster devcontainer
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 ## Problem Statement
 
