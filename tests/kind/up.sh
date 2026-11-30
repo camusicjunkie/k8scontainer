@@ -177,7 +177,7 @@ if [[ -n ${GIT_URL:-} ]]; then
     # flux-runtime-info as bootstrap writes it: every fact tests/site/facts.env
     # lists, with kind's values; an unset one is written empty, as there.
     declare -A fact=(
-        [HARBOR_REGISTRY]=$registry [HARBOR_PROJECT]=$harbor_project [DEVCONTAINER_POD_CIDR]=10.244.0.0/16
+        [HARBOR_HOST]=$registry [HARBOR_PROJECT]=$harbor_project [DEVCONTAINER_POD_CIDR]=10.244.0.0/16
         [DEVCONTAINER_SITE_ENV_B64]=$(base64 -w0 "$here/../site/site.env")
         [DEVCONTAINER_SITE_CA_B64]=$(base64 -w0 "$here/../site/site-ca.crt"))
     literals=()

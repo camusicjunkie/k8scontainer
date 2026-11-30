@@ -24,7 +24,7 @@ metadata:
   name: devcontainer-standard
   namespace: devcontainer
 spec:
-  image: ${HARBOR_REGISTRY}/${HARBOR_PROJECT}/devcontainer/standard
+  image: ${HARBOR_HOST}/${HARBOR_PROJECT}/devcontainer/standard
   interval: 5m
   certSecretRef:
     name: harbor-ca
