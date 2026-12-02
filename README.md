@@ -178,7 +178,7 @@ Every network-specific value is a Flux variable that the syncing Kustomization s
 
 | Variable | Used for | Gitops bootstrap variable |
 |---|---|---|
-| `HARBOR_HOST`, `HARBOR_PROJECT` | the Roster's `imageRepository` and the ImageRepository: `<registry>/<project>/devcontainer/standard` | `harbor_registry`, `harbor_project` |
+| `HARBOR_HOST`, `HARBOR_PROJECT` | the Roster's `imageRepository` and the ImageRepository: `<registry>/<project>/devcontainer/standard` | `harbor_host`, `harbor_project` |
 | `DEVCONTAINER_SITE_ENV_B64` | Site Config's `site.env`, base64 | `devcontainer_site_env` (a map) |
 | `DEVCONTAINER_SITE_CA_B64` | Site Config's `site-ca.crt`, base64 | `devcontainer_site_ca` (default: `harbor_ca`) |
 | `DEVCONTAINER_GATEWAY_ADDRESS` | the Roster's `gatewayAddress`; default `none` | `devcontainer_gateway_address` |
