@@ -4,11 +4,11 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-human
+**Status:** resolved
 
 - [x] A new DHI token is issued and the old one is revoked
 - [x] `DHI_PASSWORD` on the local GitLab and the Docker login on each build host use the new token
-- [ ] The old session log is deleted or the token is redacted from it
+- [x] The old session log is deleted or the token is redacted from it
 - [x] The Release Owner guide says to set CI secrets from a file or a prompt (`glab variable set NAME < file`), never on a command line or in a chat
 
 ## Comments
@@ -23,3 +23,5 @@
 - The older access tokens are deleted (Release Owner, 2026-11-27).
 - **Decision:** the item about revoking the old credential is ticked on the Release Owner's word (2026-11-27) that the Docker account password, the value that leaked, is changed at the start of that workday. The old access tokens are deleted, and a stale `https://dhi.io` login holding one of them is removed from this workstation's credential store.
 - Open, for the Release Owner: after session f010f26c ends, run `scratchpad/redact_dhi.py --source f010f26c-5c57-4e89-badb-dbd777514459 --apply`.
+
+**Done (2026-12-03):** the Release Owner ran the redaction on session f010f26c. A count of `DHI_PASSWORD "<value>"` occurrences that are not `[REDACTED-DHI-PASSWORD]`, run without printing any value, finds none in f010f26c, 2f668b55 or 57b94988.
