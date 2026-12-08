@@ -11,7 +11,7 @@
 - [x] `tests/kind/up.sh` reads the Istio version from `clusters/management/resourcesets/istio.yaml`'s `version:` input and its preflight passes against an export of Gitops `origin/main` (reads 1.32.1)
 - [x] An empty or ambiguous read says that the version could not be read from `istio.yaml`, not that Istio is older than 1.31
 - [x] `tests/all.sh --files` passes
-- [ ] **[unverified]** `tests/kind/up.sh` builds the cluster and `tests/cluster-live.sh` passes against Gitops `main`: not run, the `workload` kind cluster was using the memory (no `docs/e2e-checklist.md` section; kind is local scaffolding)
+- [x] `tests/kind/up.sh` builds the cluster and `tests/cluster-live.sh` passes against Gitops `main`
 
 ## Comments
 
@@ -23,3 +23,5 @@
 - With no `version:` line, it now stops with `GITOPS_DIR's istio.yaml has no version: "..." input to read the Istio version from`, seen on a copy of `origin/main` edited back to `tag:`.
 - `bash -n` and `tests/all.sh --files` pass.
 - Not run: a kind build and `tests/cluster-live.sh`. They need the `workload` kind cluster (about 6 GB) stopped.
+
+**Run (2026-12-08):** Gitops's `workload` kind cluster stopped for memory (it can't serve this test: a Workload cluster with no devcontainer ResourceSet). `tests/kind/up.sh` built kind `devc` from an export of Gitops `origin/main` (e127044), reading Istio 1.32.1, syncing the lab branch `kind/main` (594802b, pushed with `ci.skip`), in 2 minutes. `tests/cluster-live.sh`: all 22 checks pass, image `0.1.0` to `0.1.1796709792` through the automation. Peak: kind node 2.9 GB, `gitlab-local` 2.7 GB; WSL kept 5.8 GB available. The lab branches are deleted and the kind node is stopped, not deleted.
