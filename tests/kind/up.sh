@@ -47,7 +47,8 @@ done
 mgmt=$gitops/clusters/management
 [[ -f $mgmt/resourcesets/istio.yaml && -f $mgmt/gatewayapi/crds.yaml ]] \
     || { echo "GITOPS_DIR has no clusters/management/resourcesets/istio.yaml and gatewayapi/crds.yaml (camusicjunkie/Gitops#5): $gitops"; exit 1; }
-istio=$(sed -n 's/^ *tag: "\([^"]*\)".*/\1/p' "$mgmt/resourcesets/istio.yaml" | sort -u)
+istio=$(sed -n 's/^ *version: "\([^"]*\)".*/\1/p' "$mgmt/resourcesets/istio.yaml" | sort -u)
+[[ -n $istio ]] || { echo "GITOPS_DIR's istio.yaml has no version: \"...\" input to read the Istio version from: $gitops"; exit 1; }
 [[ $istio != *$'\n'* ]] || { echo "GITOPS_DIR's istio.yaml pins more than one Istio version: $istio"; exit 1; }
 [[ $istio =~ ^1\.([0-9]+)\. ]] && ((BASH_REMATCH[1] >= 31)) \
     || { echo "GITOPS_DIR pins Istio $istio; TCPRoute v1 needs 1.31 or later: $gitops"; exit 1; }
