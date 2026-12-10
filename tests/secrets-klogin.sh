@@ -1,37 +1,32 @@
 #!/usr/bin/env bash
-# Secrets File and klogin seam: runs the Standard Image's sshd the way the Pod
-# does (state on volumes at the Pod's paths, Site Config mounted read-only) and
-# drives the helpers over ssh, from a client holding software keys in a local
-# ssh-agent. The agent stands in for the smartcard agent Remote-SSH forwards;
-# kubectl is a stub (kubectl-vsphere is not in the image).
+# Secrets File and klogin seam: runs the Standard Image as the Pod runs it
+# (tests/pod.sh: the rendered StatefulSet's State Directory mounts, security
+# context and Site Config) and drives the helpers over ssh, from a client
+# holding software keys in a local ssh-agent. The agent stands in for the
+# smartcard agent Remote-SSH forwards; kubectl is a stub (kubectl-vsphere is
+# not in the image), installed in ~/.local/bin as an admin installs a tool.
 #
 #   tests/secrets-klogin.sh            build, then run every case
 #   IMAGE=tag tests/secrets-klogin.sh  skip the build and test an existing image
+#
+# Needs Docker, kubectl, the flux-operator CLI and python3 with PyYAML.
 set -uo pipefail
 
 repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 # shellcheck source=lib.sh
 source "$repo/tests/lib.sh"
+# shellcheck source=pod.sh
+source "$repo/tests/pod.sh"
 image=${IMAGE:-}
 
 
 if [[ -z $image ]]; then
-    image=devc-standard:secrets-test
+    image=devc-standard:test
     docker build --tag "$image" "$repo/image" || { echo "secrets-klogin.sh: the build failed" >&2; exit 1; }
 fi
 
-export MSYS_NO_PATHCONV=1
 tmp=$(mktemp -d)
-hosttmp=$(cygpath -m "$tmp" 2>/dev/null || echo "$tmp")
-tag=$$
-vols=("devc-sk-hostkeys-$tag" "devc-sk-secrets-$tag" "devc-sk-kube-$tag" "devc-sk-personal-$tag")
-cid=
-cleanup() {
-    [[ -n $cid ]] && docker rm -f "$cid" >/dev/null 2>&1
-    docker volume rm -f "${vols[@]}" >/dev/null 2>&1
-    rm -rf "$tmp"
-}
-trap cleanup EXIT
+trap 'pod_cleanup; rm -rf "$tmp"' EXIT
 
 # --------------------------------------------------------------------- fixtures
 # Key pairs made inside the image: "good" logs in over ssh; "card" is the RSA
@@ -43,7 +38,8 @@ docker run --rm --network none --entrypoint bash "$image" -c '
     ssh-keygen -q -t ed25519 -N "" -f "$d/ed"
     tar -C "$d" -cf - good good.pub card card.pub ed ed.pub' | tar -C "$tmp" -xf -
 
-# Site Config, as Flux would render it for a network.
+# Site Config's site.env with the klogin settings a network would have; the
+# test values in tests/site leave them empty.
 cat >"$tmp/site.env" <<'EOF'
 KLOGIN_SERVERS=sup.example.invalid
 KLOGIN_NAMESPACES=team-a,team-b
@@ -74,46 +70,20 @@ esac
 EOF
 chmod +x "$tmp/kubectl"
 
-# The Pod's mounts: state volumes at their paths, the Roster key list, Site Config.
-start_pod() { # prints the container id once sshd answers
-    local id _
-    id=$(docker create --network none \
-        -v "${vols[0]}:/var/lib/devc/hostkeys" \
-        -v "${vols[1]}:/home/dev/.secrets" \
-        -v "${vols[2]}:/home/dev/.kube" \
-        -v "${vols[3]}:/home/dev/.devc/personal" \
-        -v "$hosttmp/site.env:/etc/devcontainer/site/site.env:ro" \
-        -v "$hosttmp/kubectl:/home/dev/.local/bin/kubectl:ro" \
-        "$image") || return 1
-    docker cp "$hosttmp/good.pub" "$id:/etc/devc/authorized_keys" >/dev/null || return 1
-    docker start "$id" >/dev/null || return 1
-    for _ in $(seq 40); do
-        docker exec "$id" bash -c 'exec 3<>/dev/tcp/127.0.0.1/2222' 2>/dev/null && { echo "$id"; return 0; }
-        sleep 0.5
-    done
-    docker logs "$id" >&2
-    docker rm -f "$id" >/dev/null 2>&1
-    return 1
-}
-
-# State volumes are root-owned when new; in the Pod fsGroup makes them the admin's.
-for v in "${vols[@]}"; do docker volume create "$v" >/dev/null; done
-docker run --rm --user 0 --entrypoint bash \
-    -v "${vols[1]}:/v1" -v "${vols[2]}:/v2" -v "${vols[3]}:/v3" "$image" -c 'chown dev /v1 /v2 /v3' 2>/dev/null ||
-    docker run --rm --user 0 --entrypoint chown \
-        -v "${vols[1]}:/v1" -v "${vols[2]}:/v2" -v "${vols[3]}:/v3" "$image" 1000 /v1 /v2 /v3
-
-if ! cid=$(start_pod); then
-    fail "the Pod's sshd starts with the state volumes and Site Config mounted"
+pod_image=$image
+if ! pod_start "$tmp/good.pub" "$tmp/site.env"; then
+    fail "the Pod starts with the State Directory and Site Config mounted"
     printf '%d case(s) failed\n' "${#failed[@]}"
     exit 1
 fi
+# The kubectl stub goes on the ~/.local volume, so it is still there after a restart.
+pod_exec bash -c 'mkdir -p ~/.local/bin && cat >~/.local/bin/kubectl && chmod +x ~/.local/bin/kubectl' <"$tmp/kubectl"
 
-sshopts='-i /tmp/good -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -p 2222'
+sshopts="-i /tmp/good -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -p $pod_port"
 install_keys() {
     local k
     for k in good card ed card.pub ed.pub; do
-        docker exec -i "$cid" bash -c "cat >/tmp/$k && chmod 600 /tmp/$k" <"$tmp/$k" || return 1
+        pod_exec bash -c "cat >/tmp/$k && chmod 600 /tmp/$k" <"$tmp/$k" || return 1
     done
 }
 install_keys
@@ -125,15 +95,15 @@ drive() {
     local fwd=-a
     [[ $1 == yes ]] && fwd=-A
     shift
-    docker exec -i "$cid" bash -c '
+    pod_exec bash -c '
         fwd=$1; shift
         eval "$(ssh-agent -s)" >/dev/null
         for k in "$@"; do ssh-add "/tmp/$k" 2>/dev/null; done
         ssh $fwd '"$sshopts"' dev@127.0.0.1 bash -l -s' drive "$fwd" "$@" 2>&1
 }
 
-fp=$(docker exec "$cid" ssh-keygen -lf /tmp/card.pub | awk '{print $2}')
-edfp=$(docker exec "$cid" ssh-keygen -lf /tmp/ed.pub | awk '{print $2}')
+fp=$(pod_exec ssh-keygen -lf /tmp/card.pub | awk '{print $2}')
+edfp=$(pod_exec ssh-keygen -lf /tmp/ed.pub | awk '{print $2}')
 
 # personal.env on the Personal Config volume names the unlock key.
 drive no <<<"printf 'DEVC_UNLOCK_KEY=%s\n' '$fp' >~/.devc/personal/personal.env" >/dev/null
@@ -190,30 +160,28 @@ check "the Secrets File refuses when the agent lacks the card's key" grep -q "is
 # ---------------------------------------------------------------------- klogin
 out=$(drive yes card <<<"klogin; kubectl config current-context")
 check "klogin logs in to the Supervisor from Site Config's address" grep -qx supervisor <<<"$out"
-calls=$(docker exec "$cid" cat /home/dev/.kube/calls)
+calls=$(pod_exec cat /home/dev/.kube/calls)
 check "...passing the Site Config server and its insecure setting" grep -q -- "vsphere login --server sup.example.invalid --vsphere-username admin@vsphere.local --insecure-skip-tls-verify" <<<"$calls"
 
 out=$(drive yes card <<<"klogin team-a gc-1; kubectl config current-context")
 check "klogin logs in to a Guest Cluster" grep -qx gc-1 <<<"$out"
-calls=$(docker exec "$cid" cat /home/dev/.kube/calls)
+calls=$(pod_exec cat /home/dev/.kube/calls)
 check "...with its vSphere Namespace and cluster name" grep -q -- "--tanzu-kubernetes-cluster-namespace team-a --tanzu-kubernetes-cluster-name gc-1" <<<"$calls"
 
-before=$(docker exec "$cid" bash -c 'wc -l </home/dev/.kube/calls')
+before=$(pod_exec bash -c 'wc -l </home/dev/.kube/calls')
 out=$(drive no <<<"klogin team-a gc-1")
 check "klogin without the agent says so" grep -q "no forwarded SSH agent" <<<"$out"
-check "...and does not call kubectl" [ "$(docker exec "$cid" bash -c 'wc -l </home/dev/.kube/calls')" = "$before" ]
+check "...and does not call kubectl" [ "$(pod_exec bash -c 'wc -l </home/dev/.kube/calls')" = "$before" ]
 
 # --------------------------------------------------------------------- Pod restart
-docker rm -f "$cid" >/dev/null 2>&1
-if cid=$(start_pod); then
+if pod_restart; then
     install_keys
     out=$(drive no <<<"kubectl config current-context")
     check "the cluster login survives a Pod restart" [ "$out" = gc-1 ]
     out=$(drive yes card <<<"with-secrets -k VSPHERE_USER printenv VSPHERE_USER")
     check "the Secrets File unlocks after a Pod restart" [ "$out" = "admin@vsphere.local" ]
 else
-    fail "the Pod restarts on the same volumes"
-    cid=
+    fail "the Pod restarts on the same State Directory"
 fi
 
 if ((${#failed[@]})); then

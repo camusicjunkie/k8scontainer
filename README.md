@@ -271,7 +271,7 @@ Several values appear on more than one side. If they drift apart, the parts stil
 | Value | Where it must match | What catches a mismatch |
 |---|---|---|
 | VS Code commit | `image/packages/vscode.env` ↔ the server baked into the image ↔ the Workstation pack's `release.json` and zip | the image build (server checksum) and `install.ps1` (refuses another commit or zip) |
-| sshd port 2222 | `devc-sshd` ↔ the Dockerfile's `EXPOSE` ↔ the ResourceSet's `containerPort`, Services, TCPRoute and readiness probe (`devc-ready 2222`) ↔ the NetworkPolicy's ingress port | `tests/image.sh`, `tests/cluster_policy.py` |
+| sshd port 2222 | `devc-sshd` ↔ the Dockerfile's `EXPOSE` ↔ the ResourceSet's `containerPort`, Services, TCPRoute and readiness probe (`devc-ready 2222`) ↔ the NetworkPolicy's ingress port | `tests/cluster.sh` (the image started as the rendered Pod must pass that probe), `tests/cluster_policy.py` |
 | Runtime facts | every Flux variable in `manifests/` ↔ `tests/site/facts.env` ↔ the Gitops repository's bootstrap (`flux-runtime-info`) ↔ the README's "Runtime facts" table | `tests/repo.py`, `docs/check.sh`; strict substitution fails the sync on a missing one |
 | Registry repository | the Roster's `imageRepository` ↔ the ImageRepository's `spec.image`, the same runtime facts | `tests/cluster_update.py`, `tests/cluster-live.sh` |
 | Pod CIDR | the NetworkPolicy's egress `except` (`DEVCONTAINER_POD_CIDR`) ↔ the cluster's own Pod network | e2e checklist section 2 |
@@ -296,9 +296,9 @@ tests/all.sh --files   # the file checks only: what CI's `checks` job runs
 | `docs/check.sh` | docs use glossary terms, cite paths that exist, and state facts that match the code | bash |
 | `tests/lint.sh` | shellcheck at warning severity on every shell script (by extension or shebang); hadolint on `image/Dockerfile`, at the version `HADOLINT_IMAGE` pins | shellcheck, hadolint |
 | `tests/image.sh` | builds the image; runs `devc-selftest` with no network as `dev` | Docker |
-| `tests/secrets-klogin.sh` | runs the image the way the Pod does and drives `secrets`, `with-secrets` and `klogin` over SSH with a software agent standing in for the smartcard | Docker |
+| `tests/secrets-klogin.sh` | runs the image as the rendered Pod runs it (`tests/pod.sh`) and drives `secrets`, `with-secrets` and `klogin` over SSH with a software agent standing in for the smartcard | Docker, kubectl, flux-operator CLI |
 | `tests/release.sh` | `cut.sh` then `import.sh` between two throwaway registries; digest preserved, overwrite and corruption refused | Docker |
-| `tests/cluster.sh` | renders the ResourceSet from sample Rosters (`tests/rosters/`), validates the schemas and Pod Security `restricted`, and the update flow (`tests/cluster_policy.py`, `tests/cluster_update.py`) | Docker, kubectl, flux-operator CLI |
+| `tests/cluster.sh` | renders the ResourceSet from sample Rosters (`tests/rosters/`), validates the schemas and Pod Security `restricted`, and the update flow (`tests/cluster_policy.py`, `tests/cluster_update.py`); then starts the image as the rendered Pod runs it (`tests/pod.sh`) and checks sshd, the State Directory and host key across a restart, and the trust store | Docker, kubectl, flux-operator CLI |
 | `tests/cluster-live.sh` | on a real cluster set up as the Management Cluster is (no Kyverno; the pull secret on the default ServiceAccount): Pod admitted and answers SSH with the Roster's key, directly and through the Istio gateway on the admin's port, state survives restart, a new tag flows through the automation and push branch to the template but not the running Pod, and removing and re-adding an admin | the kind cluster from `tests/kind/up.sh` |
 | `workstation/tests` | the installer's Pester tests | pwsh + Pester 5 |
 
