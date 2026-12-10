@@ -42,18 +42,19 @@ else
     if docker_up; then
         run tests/image.sh bash tests/image.sh
         run tests/release.sh bash tests/release.sh
-        run tests/secrets-klogin.sh bash tests/secrets-klogin.sh
     else
-        for s in tests/image.sh tests/release.sh tests/secrets-klogin.sh; do skip "$s" "a running Docker"; done
+        for s in tests/image.sh tests/release.sh; do skip "$s" "a running Docker"; done
     fi
-    # tests/cluster.sh starts the image tests/image.sh just built; after a failed
-    # build it would test whatever stale devc-standard:test is left over.
+    # tests/cluster.sh and tests/secrets-klogin.sh start the image tests/image.sh
+    # just built, as the rendered ResourceSet runs it (tests/pod.sh); after a
+    # failed build they would test whatever stale devc-standard:test is left over.
     if [[ " ${failed[*]} " == *" tests/image.sh "* ]]; then
-        skip tests/cluster.sh "the image tests/image.sh failed to build or pass"
+        for s in tests/cluster.sh tests/secrets-klogin.sh; do skip "$s" "the image tests/image.sh failed to build or pass"; done
     elif docker_up && has kubectl && has flux-operator; then
         run tests/cluster.sh bash tests/cluster.sh
+        run tests/secrets-klogin.sh env IMAGE=devc-standard:test bash tests/secrets-klogin.sh
     else
-        skip tests/cluster.sh "Docker, kubectl and the flux-operator CLI"
+        for s in tests/cluster.sh tests/secrets-klogin.sh; do skip "$s" "Docker, kubectl and the flux-operator CLI"; done
     fi
     if has kubectl && kubectl --context "${KUBE_CONTEXT:-kind-devc}" -n flux-system get kustomization devcontainer >/dev/null 2>&1; then
         run tests/cluster-live.sh bash tests/cluster-live.sh
