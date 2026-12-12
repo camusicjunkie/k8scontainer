@@ -15,7 +15,7 @@
 
 ## Tools the jobs need
 
-Every tool the pipeline runs, by job. Each one comes from a dhi.io image or is baked into the runner's image (decision 4). Which dhi.io images exist hasn't been checked against the DHI catalog yet. The basic shell tools (`bash`, `sed`, `grep`, `awk`, coreutils) and Python almost certainly do. The rest need checking.
+Every tool the pipeline runs, by job. Each one comes from a dhi.io image or is baked into the runner's image (decision 4). The runner's image starts from the DHI base the Dockerfile already pins (`DHI_BASE`, `dhi.io/debian-base:trixie-dev`), and the user adds PyYAML there with the other Python packages (user, 2026-12-12). "Where each tool comes from" below says what that base has.
 
 | Job | Tools (pinned version) | Used for |
 |---|---|---|
@@ -32,7 +32,35 @@ Every tool the pipeline runs, by job. Each one comes from a dhi.io image or is b
 - The four `render` tools and `/catalog` come from the `flux-operator-cli` v0.65.0 image together. Without the local schema files, `flux-schema` downloads them from GitHub.
 - None of these tools needs a cluster, credentials or a Docker daemon. `kubectl` and the Flux tools only render YAML offline.
 
+### Where each tool comes from
+
+Checked on 2026-12-12 by running `dhi.io/debian-base:trixie-dev@sha256:f90fd43c…` and querying its apt sources. Those are Debian trixie plus DHI's own repository, `dhi.io/deb/debian/main`.
+
+| Tool | Pipeline pin | In the base | Through apt | Source |
+|---|---|---|---|---|
+| `bash`, `sh`, `sed`, `grep`, `awk` (mawk), `base64` (GNU), `sort`, `mktemp`, `head`, `tr`, `xargs`, `wc`, `cp`, `cat`, `basename`, `dirname`, `tar` | — | yes | — | base |
+| `python3` | 3.12 | no | DHI 3.13.5 | DHI apt |
+| PyYAML | 6.0.2 | no | Debian `python3-yaml` 6.0.2 | Debian apt, or with the user's Python packages |
+| `git` | — | no | DHI 2.47.3 | DHI apt |
+| `kubectl` | — | no | DHI 1.36.2 (also `kubectl-1.33` to `-1.37`) | DHI apt |
+| `flux` | 2.10.2 | no | DHI `flux-cli` 2.10.2, installed as `/usr/bin/flux-cli` | DHI apt |
+| `flux-operator` CLI | 0.65.0 | no | none. DHI's `flux-operator` package is the in-cluster controller and has no `build` command | baked in from `flux-operator-cli` v0.65.0 |
+| `flux-schema` + `/catalog` | from the CLI image | no | none | baked in from `flux-operator-cli` v0.65.0 |
+| `shellcheck` | 0.10.0 | no | Debian 0.10.0 | Debian apt |
+| `hadolint` | 2.15.1 | no | none | baked in from `hadolint/hadolint:v2.15.1-debian` |
+| `buildah` | 1.46.1 | no | Debian 1.39.3 only | Debian apt (older) or baked in |
+| `skopeo` | 1.25.1 | no | Debian 1.18.0 only | Debian apt (older) or baked in |
+| `fuse-overlayfs` | — | no | DHI 1.14 | DHI apt |
+
+- Installed and tried: `flux-cli envsubst --strict` applies `${X:=default}` as `tests/render.sh` needs. DHI's `flux-operator` package only runs the controller.
+- Whether dhi.io publishes ready-made images for these tools wasn't settled. Every lookup of a `latest` tag came back "not found", which may only mean DHI doesn't publish a `latest` tag. The DHI catalog answers it.
+
 ## Open
+
+- **The `flux` command name.** DHI installs `flux-cli`. Either `tests/render.sh` calls `flux-cli`, or the runner's image adds a `flux` symlink.
+- **Python 3.13.** DHI's apt Python is 3.13, and the jobs pin 3.12 today. The checks use only the standard library and PyYAML, but they haven't run on 3.13.
+- **`buildah` and `skopeo` versions.** Either take Debian's 1.39.3 and 1.18.0 or bake in the pinned 1.46.1 and 1.25.1. buildah 1.39 hasn't been tried with the Dockerfile's `RUN --mount=type=bind`.
+- **Building the runner's image offline.** Its apt installs need `deb.debian.org` and `dhi.io/deb`, which have to be reachable or mirrored where the image is built.
 
 - Jobs that fetch at run time fail on the work runner: `checks` and `policy` run `pip install pyyaml` from PyPI, and `shellcheck` runs `apk add git`. Those tools have to be in the job's image already.
 - The Kubernetes executor is unproven. The lab runner is a Docker executor, so these haven't been tried:
