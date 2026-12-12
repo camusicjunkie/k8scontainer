@@ -47,7 +47,7 @@ image/                    the Standard Image
 ├── packages/             every pin and package list the build reads
 ├── build/                helper scripts used only during the build (brew, PowerShell)
 └── rootfs/               files copied into the image as-is: commands, shell setup, self-test
-.gitlab-ci.yml            build → selftest + checks → publish (Release tags only)
+.gitlab-ci.yml            build → selftest + checks + render → policy → publish (Release tags only)
 release/
 ├── update-pins.py        Connected Side: refreshes every exact pin from upstream, as a diff to review
 ├── cut.sh                Connected Side: Harbor image → archive + checksum + Review Packet
@@ -113,9 +113,11 @@ devc-entrypoint                    refuses to run as root
 build       buildah build image/ → push $CI_REGISTRY_IMAGE/candidate:<sha>-<pipeline id>
 ├─ selftest buildah run --network none candidate -- devc-selftest
 ├─ checks   tests/all.sh --files   (no image needed; starts at once)
+├─ render   tests/render.sh: renders every sample Roster, flux-schema validate (flux-operator CLI image, offline)
+│  └─ policy  tests/policy.sh on render's output: Pod Security, State Directory mounts, update flow
 ├─ shellcheck  tests/lint.sh shellcheck   (from a pinned shellcheck image)
 └─ hadolint    tests/lint.sh hadolint     (from the image HADOLINT_IMAGE pins)
-publish     only on tags vX.Y.Z / X.Y.Z, needs selftest + checks + both linters:
+publish     only on tags vX.Y.Z / X.Y.Z, needs selftest + checks + render + policy + both linters:
             skopeo copy candidate → $HARBOR_IMAGE:<tag>
 ```
 
@@ -296,9 +298,9 @@ tests/all.sh --files   # the file checks only: what CI's `checks` job runs
 | `docs/check.sh` | docs use glossary terms, cite paths that exist, and state facts that match the code | bash |
 | `tests/lint.sh` | shellcheck at warning severity on every shell script (by extension or shebang); hadolint on `image/Dockerfile`, at the version `HADOLINT_IMAGE` pins | shellcheck, hadolint |
 | `tests/image.sh` | builds the image; runs `devc-selftest` with no network as `dev` | Docker |
-| `tests/secrets-klogin.sh` | runs the image as the rendered Pod runs it (`tests/pod.sh`) and drives `secrets`, `with-secrets` and `klogin` over SSH with a software agent standing in for the smartcard | Docker, kubectl, flux-operator CLI |
+| `tests/secrets-klogin.sh` | runs the image as the rendered Pod runs it (`tests/pod.sh`) and drives `secrets`, `with-secrets` and `klogin` over SSH with a software agent standing in for the smartcard | Docker |
 | `tests/release.sh` | `cut.sh` then `import.sh` between two throwaway registries; digest preserved, overwrite and corruption refused | Docker |
-| `tests/cluster.sh` | renders the ResourceSet from sample Rosters (`tests/rosters/`), validates the schemas and Pod Security `restricted`, and the update flow (`tests/cluster_policy.py`, `tests/cluster_update.py`); then starts the image as the rendered Pod runs it (`tests/pod.sh`) and checks sshd, the State Directory and host key across a restart, and the trust store | Docker, kubectl, flux-operator CLI |
+| `tests/cluster.sh` | the pipeline's render and policy jobs: `tests/render.sh` renders the ResourceSet from sample Rosters (`tests/rosters/`) and the committed one in the render job's flux-operator CLI image with no network, and validates the output with `flux-schema` against the image's catalog; `tests/policy.sh` checks Pod Security `restricted` and the update flow on it (`tests/cluster_policy.py`, `tests/cluster_update.py`); then it starts the image as the rendered Pod runs it (`tests/pod.sh`) and checks sshd, the State Directory and host key across a restart, and the trust store | Docker |
 | `tests/cluster-live.sh` | on a real cluster set up as the Management Cluster is (no Kyverno; the pull secret on the default ServiceAccount): Pod admitted and answers SSH with the Roster's key, directly and through the Istio gateway on the admin's port, state survives restart, a new tag flows through the automation and push branch to the template but not the running Pod, and removing and re-adding an admin | the kind cluster from `tests/kind/up.sh` |
 | `workstation/tests` | the installer's Pester tests | pwsh + Pester 5 |
 

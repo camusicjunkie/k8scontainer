@@ -8,13 +8,13 @@ all. The Release Owner runs it at the start of a Release on the Connected
 Side's Linux Docker host, in a clone at the Release branch. It looks up the
 newest version of each selected pin, then rewrites image/packages/vscode.env,
 image/packages/vscode-extensions.txt, image/Dockerfile and the images of the
-pipeline's linter jobs in .gitlab-ci.yml, leaving the change in the working
-tree as a diff to review. It builds, commits and pushes nothing.
+pipeline's linter and render jobs in .gitlab-ci.yml, leaving the change in the
+working tree as a diff to review. It builds, commits and pushes nothing.
 
 Every checksum comes from its publisher: the VS Code update API, and the
 `digest` the GitHub release API gives each release asset. Image digests come
 from `docker buildx imagetools inspect`, which uses the host's `docker login`;
-only the dhi, brew, hadolint and shellcheck groups need it, and dhi needs a login to dhi.io,
+only the image groups (dhi, brew, hadolint, shellcheck, flux-operator-cli) need it, and dhi needs a login to dhi.io,
 checked before any lookup. Every lookup happens before any write, so a failed
 one writes nothing. `GITHUB_TOKEN` is sent to the GitHub API when set.
 """
@@ -42,10 +42,12 @@ class Image(NamedTuple):
     job: str | None    # the pipeline job that runs the same image (tests/ci.py checks they match)
 
 
-# Image pins. DHI_BASE keeps its tag and takes the tag's current digest.
+# Image pins. DHI_BASE keeps its tag and takes the tag's current digest. The
+# flux-operator CLI image is tagged with each flux-operator release.
 IMAGES = {"dhi": Image("DHI_BASE", None, None), "brew": Image("BREW_IMAGE", "Homebrew/brew", None),
           "hadolint": Image("HADOLINT_IMAGE", "hadolint/hadolint", "hadolint"),
-          "shellcheck": Image(None, "koalaman/shellcheck", "shellcheck")}
+          "shellcheck": Image(None, "koalaman/shellcheck", "shellcheck"),
+          "flux-operator-cli": Image(None, "controlplaneio-fluxcd/flux-operator", "render")}
 # Downloaded tools: where each comes from is read from the Dockerfile's
 # `ADD --checksum=sha256:${<GROUP>_SHA256} <release asset URL>`.
 TOOLS = ("codex", "tflint", "pwsh")

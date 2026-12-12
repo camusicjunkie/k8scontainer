@@ -116,6 +116,7 @@ class PinUpdater(unittest.TestCase):
         self.assertNotIn("HADOLINT_IMAGE", lines, "an unchanged pin is not listed")
         self.assertTrue(lines["shellcheck"].startswith("shellcheck job "), lines["shellcheck"])
         self.assertNotIn("[major version]", lines["shellcheck"])
+        self.assertTrue(lines["render"].startswith("render job "), lines["render"])
 
     def test_when_nothing_upstream_changed_every_file_is_left_byte_for_byte(self):
         self.place(REC / "after")
@@ -238,7 +239,8 @@ class PinUpdater(unittest.TestCase):
 
     def test_a_failed_lookup_writes_nothing_and_names_the_pin(self):
         for failing, pin in (("PowerShell", "PWSH_VERSION"), ("redhat.ansible", "redhat.ansible"),
-                             ("dhi.io", "DHI_BASE"), ("koalaman/shellcheck", "shellcheck")):
+                             ("dhi.io", "DHI_BASE"), ("koalaman/shellcheck", "shellcheck"),
+                             ("flux-operator", "render")):
             with self.subTest(pin=pin):
                 before = {name: self.pin(name) for name in PINS}
                 code, out, err = self.run_script(upstream=Upstream(failing=[failing]))
@@ -317,6 +319,7 @@ class PinUpdater(unittest.TestCase):
         self.assertIn("VSCODE_REMOTE_SSH_VERSION=0.128.0\n", env)
         self.assertIn("ARG CODEX_VERSION=0.172.0\n", self.pin("Dockerfile").decode())
         self.assertIn("shellcheck-alpine:v0.11.0@sha256:9955be09", self.pin(".gitlab-ci.yml").decode())
+        self.assertIn("flux-operator-cli:v0.65.0@sha256:c3ce26a1", self.pin(".gitlab-ci.yml").decode())
 
 
 if __name__ == "__main__":

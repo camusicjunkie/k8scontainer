@@ -112,7 +112,7 @@ def jobs_for(cfg, env):
 
 
 # The jobs every ref runs; a Release tag adds publish.
-EVERY_REF = {"build", "selftest", "checks", *LINTERS}
+EVERY_REF = {"build", "selftest", "checks", "render", "policy", *LINTERS}
 REFS = {
     "push to main": ({"CI_COMMIT_BRANCH": "main", "CI_PIPELINE_SOURCE": "push"}, EVERY_REF),
     "push to a feature branch": ({"CI_COMMIT_BRANCH": "feat/x", "CI_PIPELINE_SOURCE": "push"}, EVERY_REF),
@@ -195,6 +195,22 @@ else:
     check("the shellcheck job installs git and runs tests/lint-scripts.sh before the lint",
           re.search(r"apk add [^\n]*\bgit\b[\s\S]*tests/lint-scripts\.sh[\s\S]*tests/lint\.sh shellcheck", shellcheck)
           is not None)
+    # The render checks (ADR 0003): render renders and validates the schemas in
+    # the flux-operator CLI image, offline; policy runs this repo's own rules on
+    # its artifact, in the checks job's Python image.
+    render, policy = cfg.get("render", {}), cfg.get("policy", {})
+    out = re.search(r"^sh tests/render\.sh (\S+)$", "\n".join(render.get("script", [])), re.M)
+    check("the render job runs tests/render.sh in the checks' stage, starting at once",
+          out is not None and render.get("stage") == cfg.get("checks", {}).get("stage") and render.get("needs") == [])
+    check("the render job's image is the flux-operator CLI, pinned by digest",
+          re.fullmatch(r"ghcr\.io/controlplaneio-fluxcd/flux-operator-cli:v[\d.]+@sha256:[0-9a-f]{64}",
+                       image_of(cfg, "render")) is not None, image_of(cfg, "render"))
+    check("the render job keeps its output as an artifact",
+          out is not None and render.get("artifacts", {}).get("paths") == [out[1]], f"got {render.get('artifacts')}")
+    check("the policy job runs tests/policy.sh on the render job's output, in the checks job's image",
+          policy.get("needs") == ["render"] and image_of(cfg, "policy") == image_of(cfg, "checks")
+          and out is not None and f"bash tests/policy.sh {out[1]}" in policy.get("script", []))
+    check("publish waits on the render and policy jobs", {"render", "policy"} <= set(publish_needs))
     check("Harbor credentials appear only in the publish job", all(
         "HARBOR" not in yaml.dump(j) for n, j in cfg.items() if isinstance(j, dict) and n != "publish"))
     candidate = str(cfg.get("variables", {}).get("CANDIDATE", ""))
@@ -216,6 +232,12 @@ if cfg is not None and GITHUB.exists():
     check("the GitHub workflow runs the checks job and every linter's job",
           {"checks", *LINTERS} <= set(matrix) and any("run-gitlab-job.py ${{ matrix.job }}" in s.get("run", "") for s in steps),
           f"got {matrix}")
+    # The policy job reads the render job's output, so one GitHub job runs both,
+    # render with no network as in the pipeline.
+    runs = [s.get("run", "") for s in steps]
+    render_run, policy_run = "python3 .github/run-gitlab-job.py --network none render", "python3 .github/run-gitlab-job.py policy"
+    check("the GitHub workflow runs the render job with no network, then the policy job",
+          render_run in runs and policy_run in runs[runs.index(render_run):], f"got {runs}")
     check("every GitHub action is pinned by commit",
           all(re.fullmatch(r"[\w.-]+/[\w.-]+@[0-9a-f]{40}", s["uses"]) for s in steps if "uses" in s))
 

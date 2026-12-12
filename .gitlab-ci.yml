@@ -86,6 +86,34 @@ hadolint:
   script:
     - sh tests/lint.sh hadolint
 
+# The render checks (ADR 0003), so a manifest change that breaks the Pod fails
+# here. render renders the ResourceSet for every sample Roster and validates
+# the output against the schemas baked into the flux-operator CLI image
+# (flux-operator, flux, flux-schema with its catalog, kubectl), offline. That
+# image has busybox sh and no Python, so policy runs this repo's own rules on
+# the output in the checks job's image. Neither needs a cluster or a Docker
+# daemon; tests/cluster.sh runs the same two scripts locally, then the Pod.
+# release/update-pins.py moves the render image (its flux-operator-cli group).
+render:
+  stage: test
+  needs: []
+  image:
+    name: ghcr.io/controlplaneio-fluxcd/flux-operator-cli:v0.65.0@sha256:c3ce26a1767542caac39fcae804423cbeda3e599df0d934056dedb5665134d34
+    entrypoint: [""]
+  script:
+    - sh tests/render.sh rendered
+  artifacts:
+    paths: [rendered]
+    when: always
+
+policy:
+  stage: test
+  needs: [render]
+  image: python:3.12.8-slim-bookworm
+  script:
+    - pip install --quiet pyyaml==6.0.2
+    - bash tests/policy.sh rendered
+
 build:
   stage: build
   image: quay.io/buildah/stable:v1.46.1
@@ -122,7 +150,7 @@ selftest:
 
 publish:
   stage: publish
-  needs: [selftest, checks, shellcheck, hadolint]
+  needs: [selftest, checks, render, policy, shellcheck, hadolint]
   image:
     name: quay.io/skopeo/stable:v1.25.1
     entrypoint: [""]

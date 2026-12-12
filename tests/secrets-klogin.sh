@@ -9,7 +9,7 @@
 #   tests/secrets-klogin.sh            build, then run every case
 #   IMAGE=tag tests/secrets-klogin.sh  skip the build and test an existing image
 #
-# Needs Docker, kubectl, the flux-operator CLI and python3 with PyYAML.
+# Needs Docker and python3 with PyYAML.
 set -uo pipefail
 
 repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)

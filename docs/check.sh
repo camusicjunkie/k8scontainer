@@ -109,13 +109,14 @@ grep -q 'state-devc\|name: state' manifests/devcontainer/resourceset.yaml || bad
 grep -q 'DEVC_UNLOCK_KEY' image/rootfs/usr/local/lib/devc/secrets.bash || bad "DEVC_UNLOCK_KEY missing"
 # The runtime-facts contract: the README names every variable in tests/site/facts.env.
 py=python3; python3 -c "" >/dev/null 2>&1 || py=python
-names=$("$py" -I tests/site/subst.py --names | tr -d '\r') || bad "tests/site/subst.py --names failed"
+names=$(sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' tests/site/facts.env)
+[[ -n $names ]] || bad "tests/site/facts.env lists no runtime facts"
 for name in $names; do
     grep -q "\`$name\`" README.md || bad "README doesn't name runtime fact $name (tests/site/facts.env)"
 done
 # The Release Owner guide lists the pin updater's groups as release/update-pins.py --help does.
 groups=$("$py" -I release/update-pins.py --help | sed -n 's/^Groups: //p' | tr -d '\r')
-[[ -n $groups ]] && grep -qF "$(sed 's/[a-z]\+/`&`/g' <<<"$groups")" docs/release-owner-guide.md \
+[[ -n $groups ]] && grep -qF "$(sed 's/[a-z-]\+/`&`/g' <<<"$groups")" docs/release-owner-guide.md \
     || bad "the Release Owner guide's list of update-pins groups differs from release/update-pins.py --help ($groups)"
 # Personal Config: the bashrc the image sources is on the path the Pod mounts.
 grep -q 'mountPath: /home/dev/.devc/personal' manifests/devcontainer/resourceset.yaml || bad "Pod does not mount Personal Config at ~/.devc/personal"
