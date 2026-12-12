@@ -5,7 +5,7 @@
 # Each job runs a GitLab job's script in the image .gitlab-ci.yml names for
 # it, so the images stay pinned in one place and release/update-pins.py keeps
 # moving them. tests/ci.py checks this list covers the checks job and every
-# linter.
+# linter, and that the render and policy jobs run too.
 name: checks
 
 on:
@@ -27,3 +27,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: python3 -m pip install --quiet --user --break-system-packages pyyaml==6.0.2
       - run: python3 .github/run-gitlab-job.py ${{ matrix.job }}
+  # policy reads render's output from the checkout, so one job runs both.
+  render-policy:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: python3 -m pip install --quiet --user --break-system-packages pyyaml==6.0.2
+      - run: python3 .github/run-gitlab-job.py --network none render
+      - run: python3 .github/run-gitlab-job.py policy

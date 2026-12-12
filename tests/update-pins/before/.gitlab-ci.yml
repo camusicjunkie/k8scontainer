@@ -20,3 +20,11 @@ hadolint:
     entrypoint: [""]
   script:
     - sh tests/lint.sh hadolint
+
+render:
+  stage: test
+  image:
+    name: ghcr.io/controlplaneio-fluxcd/flux-operator-cli:v0.64.1@sha256:bbf8815f7ff2ee7c0e8647bfe8e13864c328b20df339720fbc690349f76aaf8b
+    entrypoint: [""]
+  script:
+    - sh tests/render.sh rendered

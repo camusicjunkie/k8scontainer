@@ -1,25 +1,21 @@
 #!/usr/bin/env bash
-# Cluster seam: validates the manifests under manifests/devcontainer and what
-# the ResourceSet generates from sample Rosters (tests/rosters: 1 admin, 2
-# admins with a resource override, and 2 minus one).
+# Cluster seam: renders the ResourceSet from the sample Rosters (tests/rosters:
+# 1 admin, 2 admins with a resource override, 2 minus one, none) and the
+# committed one, checks the output, then starts the Standard Image as the Pod
+# runs it.
 #
 #   tests/cluster.sh
 #
-# Needs kubectl (for `kustomize`), the flux-operator CLI (renders the
-# ResourceSet with the real templating engine), Docker and python3 with PyYAML. First run
-# needs network (pulls kubeconform, which fetches the Kubernetes schemas).
-# Steps: render with kustomize; validate against the Kubernetes schemas with
-# kubeconform; check the Pod Security `restricted` fields and the ticket's
-# behaviours (tests/cluster_policy.py); then, if the Standard Image is present
-# locally (DEVC_IMAGE, default devc-standard:test), start it as the Pod runs
-# it (tests/pod.sh) and check sshd, persistence, the host key and the trust store.
+# Needs Docker and python3 with PyYAML. The render and policy halves are the
+# pipeline's render and policy jobs: tests/render.sh in the image the render
+# job names, with no network (tests/pod.sh's render), then tests/policy.sh on
+# its output. Then, if the Standard Image is present locally (DEVC_IMAGE,
+# default devc-standard:test), it starts it as the Pod runs it (tests/pod.sh)
+# and checks sshd, persistence, the host key and the trust store.
 set -uo pipefail
 repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-kube_version=${KUBE_VERSION:-1.31.0}
 image=${DEVC_IMAGE:-devc-standard:test}
 failed=0
-py=python3; python3 -c "" >/dev/null 2>&1 || py=python
-native() { if command -v cygpath >/dev/null; then cygpath -w "$1"; else echo "$1"; fi; }
 ok() { echo "ok   $1"; }
 bad() { echo "FAIL $1"; failed=1; }
 
@@ -28,45 +24,9 @@ source "$repo/tests/pod.sh"
 work=$(mktemp -d)
 trap 'rm -rf "$work"; pod_cleanup' EXIT
 
-if ! command -v flux-operator >/dev/null; then
-    bad "flux-operator CLI is on PATH (renders the ResourceSet; see https://fluxoperator.dev/docs/cli/)"; exit 1
-fi
-
-# The committed Roster is a sample too.
-for roster in "$repo/tests/rosters/one.yaml" "$repo/tests/rosters/two.yaml" \
-              "$repo/tests/rosters/two-minus-alice.yaml" "$repo/tests/rosters/none.yaml" \
-              "$repo/manifests/devcontainer/roster.yaml"; do
-    label=${roster#"$repo/"}
-    out=$work/$(basename "$roster")
-    echo "== $label"
-    if render "$roster" "$out"; then ok "$label: kustomize and the ResourceSet render"
-    else bad "$label: kustomize and the ResourceSet render"; continue; fi
-
-    # Gateway API kinds come from the CRDs catalog (also fetched over the network).
-    if docker run --rm -i ghcr.io/yannh/kubeconform:latest-alpine -strict -summary \
-            -kubernetes-version "$kube_version" -schema-location default \
-            -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
-            - <"$out"; then
-        ok "$label: kubeconform: output matches the Kubernetes $kube_version and Gateway API schemas"
-    else
-        bad "$label: kubeconform"
-    fi
-    "$py" -I "$(native "$repo/tests/cluster_policy.py")" "$(native "$work/roster-$(basename "$roster")")" <"$out" || failed=1
-done
-
-# Removing an entry removes that admin's Pod, route and everything else named for them.
-if grep -q 'alice' "$work/two-minus-alice.yaml" || ! grep -q 'alice' "$work/two.yaml"; then
-    bad "removing alice from the Roster drops every object and listener generated for her"
-else ok "removing alice from the Roster drops every object and listener generated for her"; fi
-
-# Image update flow: the marker and policy, and that a new tag (or a pinned
-# earlier one) changes only the Pod template image.
-if render "$repo/tests/rosters/one-older-tag.yaml" "$work/one-older-tag.yaml"; then
-    # The marker is a comment, so the update check reads the Roster's text.
-    subst <"$repo/manifests/devcontainer/roster.yaml" >"$work/roster-text.yaml"
-    "$py" -I "$(native "$repo/tests/cluster_update.py")" "$(native "$work/roster-text.yaml")" \
-        "$(native "$work/one-older-tag.yaml")" "$(native "$work/one.yaml")" || failed=1
-else bad "one-older-tag.yaml renders"; fi
+if render "$pod_rendered"; then ok "tests/render.sh: every Roster renders and matches the schemas"
+else bad "tests/render.sh: every Roster renders and matches the schemas"; fi
+bash "$repo/tests/policy.sh" "$pod_rendered" || failed=1
 if ! docker image inspect "$image" >/dev/null 2>&1; then
     echo "skip image behaviour: $image not present locally"
     exit $failed

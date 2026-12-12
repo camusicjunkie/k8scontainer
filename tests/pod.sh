@@ -7,7 +7,8 @@
 # the readiness probe. A change to the ResourceSet reaches every caller.
 #
 #   source tests/pod.sh; pod_image=TAG
-#   render ROSTER OUT             what the cluster applies for ROSTER
+#   render OUT                    tests/render.sh OUT, in the image the
+#                                 pipeline's render job runs it in, offline
 #   pod_start KEYFILE [SITE_ENV]  start the Pod with KEYFILE as its key list in
 #                                 place of the Roster's (and SITE_ENV as its
 #                                 site.env); returns once its readiness probe
@@ -21,62 +22,38 @@
 #
 # After pod_start, pod_port is the Pod's ssh port. The Pod has no network, as
 # the test chooses none for it; ssh clients run inside it, against loopback.
-# Needs Docker, kubectl (for `kustomize`), the flux-operator CLI and python3
-# with PyYAML.
+# Needs Docker and python3 with PyYAML.
 
 pod_repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 pod_py=python3; python3 -c "" >/dev/null 2>&1 || pod_py=python
 pod_dir=$(mktemp -d)
 pod_vol=devc-pod-$$
 pod_image=${pod_image:-devc-standard:test}
+pod_rendered=$pod_dir/rendered   # render's OUT; a caller that renders there first is reused
 pod_cid='' pod_port='' pod_user='' pod_fsgroup='' pod_login=''
 pod_args=() pod_subpaths=() pod_ready=()
 export MSYS_NO_PATHCONV=1
 
 pod_native() { if command -v cygpath >/dev/null; then cygpath -w "$1"; else echo "$1"; fi; }
 
-# subst: the runtime facts substituted as Flux's postBuild does (strict), with
-# the test values in tests/site.
-subst() { "$pod_py" -I "$(pod_native "$pod_repo/tests/site/subst.py")"; }
+# The render job's image, read from .gitlab-ci.yml so it stays pinned in one
+# place.
+pod_render_image=$(sed -n '/^render:/,/^[^ ]/s/^ *name: *//p' "$pod_repo/.gitlab-ci.yml")
 
-# render ROSTER OUT: the Namespace (tests/kind/namespace.yaml, as the Gitops
-# repository owns it) and the directory's objects (kustomize, then the runtime
-# facts; the Roster and ResourceSet objects are what the cluster applies, so
-# they are dropped from the output) followed by what the ResourceSet generates
-# from that Roster, evaluated by the real flux-operator templating engine.
-# The committed Roster is taken from that build, after substitution, because
-# that is what Flux applies: kustomize drops quotes, so a value that
-# substitutes to empty would reach the ResourceSet as null. The sample Rosters
-# in tests/rosters are substituted as they are. The Roster as given to the
-# ResourceSet is left beside OUT, as roster-<ROSTER's name>.
+# render OUT: the checkout goes in and OUT comes back as tar on stdin and
+# stdout, because bind mounts from Git Bash can come up empty.
 render() {
-    local roster built=$pod_dir/built.yaml
-    roster=$(dirname "$2")/roster-$(basename "$1")
-    { cat "$pod_repo/tests/kind/namespace.yaml"; echo ---
-      kubectl kustomize "$(pod_native "$pod_repo/manifests/devcontainer")" 2>"$pod_dir/err"; } | subst >"$built" || return 1
-    if [[ $1 -ef $pod_repo/manifests/devcontainer/roster.yaml ]]; then
-        "$pod_py" -I -c '
-import sys, yaml
-r = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d and d["kind"] == "ResourceSetInputProvider"]
-yaml.safe_dump(r[0], sys.stdout)' "$(pod_native "$built")" >"$roster" || return 1
-    else
-        subst <"$1" >"$roster" || return 1
-    fi
-    "$pod_py" -I -c '
-import sys, yaml
-docs = [d for d in yaml.safe_load_all(sys.stdin) if d and d["kind"] not in ("ResourceSet", "ResourceSetInputProvider")]
-sys.stdout.write(yaml.safe_dump_all(docs))' <"$built" >"$2" || { cat "$pod_dir/err"; return 1; }
-    echo --- >>"$2"
-    # The CLI fails on an empty result; for an empty Roster that is the answer.
-    flux-operator build resourceset -f "$(pod_native "$pod_repo/manifests/devcontainer/resourceset.yaml")" \
-        --inputs-from-provider "$(pod_native "$roster")" >>"$2" 2>"$pod_dir/err" \
-        || grep -q 'no objects were generated' "$pod_dir/err" || { cat "$pod_dir/err"; return 1; }
+    mkdir -p "$1" || return 1
+    tar -C "$pod_repo" -cf - manifests tests/render.sh tests/site tests/rosters tests/kind/namespace.yaml \
+        | docker run --rm -i --network none --entrypoint sh "$pod_render_image" -c \
+            'mkdir /tmp/w && tar -C /tmp/w -xf - && sh /tmp/w/tests/render.sh /tmp/out >&2; rc=$?; tar -C /tmp/out -cf - . && exit $rc' \
+        | tar -C "$1" -xf -
 }
 
 # pod_settings: the rendered Pod as lines of `what value...`, and the files its
 # ConfigMap mounts project written to $pod_dir/files under their keys.
 pod_settings() {
-    "$pod_py" -I - "$(pod_native "$pod_dir/rendered.yaml")" "$(pod_native "$pod_dir/files")" <<'PY'
+    "$pod_py" -I - "$(pod_native "$pod_rendered/one.yaml")" "$(pod_native "$pod_dir/files")" <<'PY'
 import base64, pathlib, sys, yaml
 docs = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d]
 files = pathlib.Path(sys.argv[2])
@@ -112,8 +89,8 @@ PY
 
 pod_start() { # pod_start KEYFILE [SITE_ENV]
     local what a b
-    if [[ ! -s $pod_dir/rendered.yaml ]]; then
-        render "$pod_repo/tests/rosters/one.yaml" "$pod_dir/rendered.yaml" || return 1
+    if [[ ! -s $pod_rendered/one.yaml ]]; then
+        render "$pod_rendered" || return 1
     fi
     mkdir -p "$pod_dir/files"
     pod_args=() pod_subpaths=() pod_ready=()

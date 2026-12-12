@@ -23,3 +23,5 @@ kubeconfig
 *.log
 *.tmp
 .claude/worktrees/
+# The render job's output (tests/render.sh rendered), as the pipeline and GitHub leave it.
+/rendered/

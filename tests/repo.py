@@ -14,7 +14,6 @@ Reads files only, so it needs no Docker, cluster or network. Checks:
   4. no resolved ticket has an acceptance item left open without `[unverified]`.
 """
 import re
-import subprocess
 import sys
 from pathlib import Path
 
@@ -129,8 +128,7 @@ check(f"no GLOSSARY _Avoid_ term in code comments ({', '.join(avoid)})", not hit
 # contract in tests/site/facts.env, which the Gitops repository's bootstrap
 # writes into flux-runtime-info. With strict substitution, a variable missing
 # there fails the sync; one listed but unused is a stale contract.
-contract = set(subprocess.run([sys.executable, "-I", str(ROOT / "tests/site/subst.py"), "--names"],
-                              capture_output=True, text=True, check=True).stdout.split())
+contract = set(re.findall(r"^([A-Za-z_][A-Za-z0-9_]*)=", text(ROOT / "tests/site/facts.env"), re.M))
 used = set()
 for p in files("manifests/**/*.yaml"):
     used |= set(re.findall(r"\$\{([A-Za-z_][A-Za-z0-9_]*)", text(p)))
