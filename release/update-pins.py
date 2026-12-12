@@ -42,7 +42,8 @@ class Image(NamedTuple):
     job: str | None    # the pipeline job that runs the same image (tests/ci.py checks they match)
 
 
-# Image pins. DHI_BASE keeps its tag and takes the tag's current digest.
+# Image pins. DHI_BASE keeps its tag and takes the tag's current digest. The
+# flux-operator CLI image is tagged with each flux-operator release.
 IMAGES = {"dhi": Image("DHI_BASE", None, None), "brew": Image("BREW_IMAGE", "Homebrew/brew", None),
           "hadolint": Image("HADOLINT_IMAGE", "hadolint/hadolint", "hadolint"),
           "shellcheck": Image(None, "koalaman/shellcheck", "shellcheck"),

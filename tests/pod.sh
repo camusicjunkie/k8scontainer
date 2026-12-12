@@ -43,8 +43,9 @@ pod_render_image=$(sed -n '/^render:/,/^[^ ]/s/^ *name: *//p' "$pod_repo/.gitlab
 # render OUT: the checkout goes in and OUT comes back as tar on stdin and
 # stdout, because bind mounts from Git Bash can come up empty.
 render() {
+    [[ -n $pod_render_image ]] || { echo "pod.sh: no render job image in .gitlab-ci.yml" >&2; return 1; }
     mkdir -p "$1" || return 1
-    tar -C "$pod_repo" -cf - manifests tests/render.sh tests/site tests/rosters tests/kind/namespace.yaml \
+    tar -C "$pod_repo" -cf - manifests tests \
         | docker run --rm -i --network none --entrypoint sh "$pod_render_image" -c \
             'mkdir /tmp/w && tar -C /tmp/w -xf - && sh /tmp/w/tests/render.sh /tmp/out >&2; rc=$?; tar -C /tmp/out -cf - . && exit $rc' \
         | tar -C "$1" -xf -

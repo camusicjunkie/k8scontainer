@@ -21,6 +21,7 @@
 set -u -o pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 out=$1
+catalog=/catalog/latest
 failed=0
 ok() { echo "ok   $1"; }
 bad() { echo "FAIL $1"; failed=1; }
@@ -35,9 +36,9 @@ DEVCONTAINER_SITE_ENV_B64=$(base64 -w0 "$repo/tests/site/site.env") || exit 1
 DEVCONTAINER_SITE_CA_B64=$(base64 -w0 "$repo/tests/site/site-ca.crt") || exit 1
 export DEVCONTAINER_SITE_ENV_B64 DEVCONTAINER_SITE_CA_B64
 
-# docs keep|drop KIND...: the YAML documents on stdin whose kind is (or is
+# by_kind keep|drop KIND...: the YAML documents on stdin whose kind is (or is
 # not) one of KIND. kustomize writes `kind:` at the start of a line.
-docs() {
+by_kind() {
     mode=$1; shift
     awk -v keep="$mode" -v kinds=" $* " '
         function flush() {
@@ -55,12 +56,12 @@ docs() {
 built=$out/built.yaml
 if { cat "$repo/tests/kind/namespace.yaml"; echo ---; kubectl kustomize "$repo/manifests/devcontainer"; } \
         | flux envsubst --strict >"$built" \
-        && flux-schema validate --schema-location /catalog/latest "$built"; then
+        && flux-schema validate --schema-location "$catalog" "$built"; then
     ok "manifests/devcontainer: kustomize, substitution and the schemas"
 else
     bad "manifests/devcontainer: kustomize, substitution and the schemas"; exit 1
 fi
-docs drop ResourceSet ResourceSetInputProvider <"$built" >"$out/objects.yaml" || exit 1
+by_kind drop ResourceSet ResourceSetInputProvider <"$built" >"$out/objects.yaml" || exit 1
 flux envsubst --strict <"$repo/manifests/devcontainer/roster.yaml" >"$out/roster-text.yaml" || exit 1
 
 for roster in "$repo"/tests/rosters/*.yaml "$repo/manifests/devcontainer/roster.yaml"; do
@@ -72,7 +73,7 @@ for roster in "$repo"/tests/rosters/*.yaml "$repo/manifests/devcontainer/roster.
     # applies: kustomize drops quotes, so a value that substitutes to empty
     # would reach the ResourceSet as null. The samples are substituted as they are.
     if [ "$roster" = "$repo/manifests/devcontainer/roster.yaml" ]; then
-        docs keep ResourceSetInputProvider <"$built" >"$given"
+        by_kind keep ResourceSetInputProvider <"$built" >"$given"
     else
         flux envsubst --strict <"$roster" >"$given"
     fi || { bad "$label: substitution"; continue; }
@@ -85,7 +86,7 @@ for roster in "$repo"/tests/rosters/*.yaml "$repo/manifests/devcontainer/roster.
     else
         cat "$out/err"; bad "$label: the ResourceSet renders"; continue
     fi
-    if flux-schema validate --schema-location /catalog/latest "$out/$name"; then
+    if flux-schema validate --schema-location "$catalog" "$out/$name"; then
         ok "$label: the output matches the Kubernetes, Gateway API and Flux schemas"
     else
         bad "$label: the output matches the Kubernetes, Gateway API and Flux schemas"
