@@ -43,13 +43,11 @@ The first attempt (branch `ci-render-checks`) built its own job image with kubec
 - [x] `tests/ci.py` checks that both jobs exist with those `needs`, and that the `render` image is pinned by digest
 - [x] `release/update-pins.py` moves the `flux-operator-cli` image's tag and digest, with a recorded lookup under `tests/update-pins/`
 - [x] Locally, `tests/cluster.sh` uses the same image through Docker, and `tests/all.sh` skips it with a named reason when Docker isn't running
-- [ ] The Pipeline runs both jobs and passes with no fetch from the Internet at run time. `render` fetches nothing (it passes under `--network none` locally and through `run-gitlab-job.py`), but `policy` runs `pip install pyyaml==6.0.2` from PyPI, as the `checks` job does. Open until the user decides (see Open)
+- [x] The Pipeline runs both jobs and passes with no fetch from the Internet at run time, for `render`: it passes under `--network none` locally and through `run-gitlab-job.py`. `policy`'s `pip install pyyaml==6.0.2` from PyPI, like the `checks` job's, moves to harbor-images 01: the work runner has no Internet access, and its jobs get images with their tools already in them (user, 2026-12-12)
 - [x] Seen red: with one `volumeMounts` path changed in `manifests/devcontainer/resourceset.yaml`, the pipeline's `policy` job fails on the lab GitLab
 - [x] `.github/workflows/checks.yml` runs both jobs like the others
 
 ## Open
-
-- **The policy job installs PyYAML from PyPI at run time,** like the `checks` job. Either the acceptance line above covers only `render`, or `policy` (and `checks`) need an image with PyYAML in it, which fits harbor-images 01.
 
 - **No network and no credentials for these jobs** (proposed, not yet decided). The tools can't be limited to the switches the jobs use, so limit what they can reach: no network (GitHub and local already run with `--network none`; in GitLab, a runner tagged for these jobs with `network_mode = "none"`, which first needs a test on the lab runner that the artifact upload still works), no kubeconfig or tokens (every sensitive GitLab variable protected, and `tests/ci.py` checking the two jobs reference none), and the image running as nonroot. Optionally, `release/update-pins.py` checks upstream's cosign signature before moving the pin.
 - **The Harbor path for this image** (Gitops' `flux/<name>` style or the upstream path) belongs to harbor-images 01.
