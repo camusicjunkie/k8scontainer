@@ -16,7 +16,7 @@ None of these checks needs a cluster or a Docker daemon. The Docker half of `clu
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved (PR #20)
 
 ## Decisions
 
