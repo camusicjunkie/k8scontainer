@@ -2,7 +2,7 @@
 
 **What to build:** the GitLab pipeline pulls no image from the Internet. Today every job's `image:` names a public registry: `quay.io/buildah/stable`, `docker.io/koalaman/shellcheck-alpine`, `docker.io/hadolint/hadolint`, `python:â€¦-slim-bookworm`, `quay.io/skopeo/stable`, and the render job's `ghcr.io/controlplaneio-fluxcd/flux-operator-cli` (ci-render-checks 01). Buildah also pulls the Dockerfiles' bases from upstream: `DHI_BASE` from dhi.io, `BREW_IMAGE` from ghcr.io, and `HADOLINT_IMAGE` from docker.io. Afterwards each of them comes from Harbor, the way the Gitops repository runs its images.
 
-**Blocked by:** None
+**Blocked by:** the runner's image (decision 5). Its current Dockerfile comes into a project of its own on Monday 2026-12-14. The Gitops mirror entries are also needed before the job images can switch.
 
 **Status:** needs-triage
 
@@ -12,6 +12,7 @@
 2. **Base images come from Harbor too,** not only job images. (User, 2026-12-11.)
 3. **The mirror inventory lives in the Gitops repository, not here.** Gitops lists every image it mirrors into Harbor in `bootstrap/mirror/*.yaml` (`flux mirror` Configs: an upstream `source` and a Harbor `destination`, grouped by user, such as `gitlab/gitlab-opentofu`), and `bootstrap/mirror/mirror.sh` syncs them. This repo's pipeline images get entries there, in a Gitops PR of their own. This repo only switches its references to those destinations. The user doesn't want the inventory in the repo that moves into Gitops. (User, 2026-12-12.)
 4. **The work runner is a Kubernetes executor with no Internet access.** Each job runs in the image it names. A tool that no dhi.io image provides is baked into the runner's image instead of pulled from a public registry. (User, 2026-12-12.)
+5. **One shared automation image, in a project of its own.** The work runner already runs one image for all automation: Gitops' pipeline names it `$TOFU_CI_IMAGE` ("CI image with tofu, kubectl, curl, and provider mirror"). The user built it locally for the Packer build, and its Dockerfile isn't in any repo yet. The tools in "Tools the jobs need" go into that image, not a second one, so there's one `kubectl` and one place for the pins. Its Dockerfile goes into its own project, not this repo or Gitops. That project builds, tests and publishes it from the DHI base, the way this repo's pipeline builds the Standard Image. The first PR there commits the Dockerfile as it is today. (User, 2026-12-13.)
 
 ## Tools the jobs need
 
@@ -57,6 +58,11 @@ Checked on 2026-12-12 by running `dhi.io/debian-base:trixie-dev@sha256:f90fd43câ
 - Whether dhi.io publishes ready-made images for these tools wasn't settled. Every lookup of a `latest` tag came back "not found", which may only mean DHI doesn't publish a `latest` tag. The DHI catalog answers it.
 
 ## Open
+
+- **The runner's image project** (decision 5) does not exist yet. Settle there:
+  - its name;
+  - whether `release/update-pins.py`'s groups for these tools move with it;
+  - the variable name this repo's jobs use for it. Gitops uses `$TOFU_CI_IMAGE`.
 
 - **The `flux` command name.** DHI installs `flux-cli`. Either `tests/render.sh` calls `flux-cli`, or the runner's image adds a `flux` symlink.
 - **`buildah` and `skopeo` versions.** Either take Debian's 1.39.3 and 1.18.0 or bake in the pinned 1.46.1 and 1.25.1. buildah 1.39 hasn't been tried with the Dockerfile's `RUN --mount=type=bind`.
