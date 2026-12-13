@@ -1,0 +1,135 @@
+diff --git a/image/rootfs/usr/local/bin/devc-ca-refresh b/image/rootfs/usr/local/bin/devc-ca-refresh
+index b0836a6..eb4c8a6 100644
+--- a/image/rootfs/usr/local/bin/devc-ca-refresh
++++ b/image/rootfs/usr/local/bin/devc-ca-refresh
+@@ -1,15 +1,18 @@
+ #!/usr/bin/env bash
+ # devc-ca-refresh: builds the trust store from the public bundle plus Site
+-# Config's ca/*.crt. Runs at container start, as the container user, with no
++# Config's *.crt. Runs at container start, as the container user, with no
+ # capabilities: the store lives in a writable dir and the system path
+ # /etc/ssl/certs/ca-certificates.crt links to it.
+ #
+-# Each site file must be a regular PEM file holding only certificates. A file
+-# holding a private key, a symlink or anything else is rejected and reported.
+-# With no Site Config the store is the public bundle alone.
++# Site Config is a ConfigMap mounted as a directory, so every *.crt in it is a
++# CA, whatever the network names them. kubelet makes each file a symlink
++# (name -> ..data/name), which is accepted when it resolves inside the mount.
++# Each site file must be a PEM file holding only certificates. A file holding a
++# private key, a symlink out of the mount or anything else is rejected and
++# reported. With no Site Config the store is the public bundle alone.
+ set -uo pipefail
+ 
+-site_ca=${DEVC_SITE_ROOT:-/etc/devcontainer/site}/ca
++site_ca=${DEVC_SITE_ROOT:-/etc/devcontainer/site}
+ trust=${DEVC_TRUST_DIR:-/var/lib/devc/trust}
+ public=${DEVC_PUBLIC_BUNDLE:-/usr/local/share/devc/public-ca-certificates.crt}
+ store=$trust/ca-certificates.crt
+@@ -19,8 +22,12 @@ log() { echo "ca-refresh: $*" | tee -a "$report.part"; }
+ 
+ # Why FILE can't be trusted, or nothing when it can.
+ reject_reason() {
+-    local f=$1
+-    [[ -L $f ]] && { echo "it is a symlink"; return; }
++    local f=$1 real
++    if [[ -L $f ]]; then
++        real=$(readlink -f "$f") || real=
++        [[ -n $real && $real == "$(readlink -f "$site_ca")"/* ]] ||
++            { echo "it is a symlink that does not resolve inside Site Config"; return; }
++    fi
+     [[ -f $f ]] || { echo "it is not a regular file"; return; }
+     grep -q 'PRIVATE KEY' "$f" && { echo "it holds a private key"; return; }
+     grep -q -- '-----BEGIN CERTIFICATE-----' "$f" || { echo "it holds no PEM certificate"; return; }
+@@ -43,7 +50,7 @@ for f in "$site_ca"/*.crt; do
+     { echo; echo "# Site Config: $name"; cat "$f"; } >>"$store.part"
+     log "added $name"
+ done
+-[[ -d $site_ca ]] || log "no Site Config CAs at $site_ca; using the public bundle only"
++[[ -d $site_ca ]] || log "no Site Config at $site_ca; using the public bundle only"
+ 
+ chmod 0644 "$store.part" "$report.part"
+ mv -f "$store.part" "$store" && mv -f "$report.part" "$report"
+diff --git a/image/rootfs/usr/local/bin/devc-sshd b/image/rootfs/usr/local/bin/devc-sshd
+index c9a26ad..398f626 100755
+--- a/image/rootfs/usr/local/bin/devc-sshd
++++ b/image/rootfs/usr/local/bin/devc-sshd
+@@ -4,13 +4,16 @@
+ # key is read from DEVC_HOSTKEY_DIR and created there once, on first start.
+ #   DEVC_SSHD_PORT        listen port (2222)
+ #   DEVC_SSHD_LISTEN      listen address (0.0.0.0)
+-#   DEVC_AUTHORIZED_KEYS  key list (/etc/devc/authorized_keys)
++#   DEVC_AUTHORIZED_KEYS  key list (/etc/devc/keys/authorized_keys, a file inside the
++#                         mounted ConfigMap directory; read again at every login)
++#   DEVC_SESSION_ENV      NAME=value lines for every session (/usr/local/lib/devc/session.env)
+ #   DEVC_HOSTKEY_DIR      host key directory (/var/lib/devc/hostkeys)
+ set -euo pipefail
+ 
+ port=${DEVC_SSHD_PORT:-2222}
+ listen=${DEVC_SSHD_LISTEN:-0.0.0.0}
+-keys=${DEVC_AUTHORIZED_KEYS:-/etc/devc/authorized_keys}
++keys=${DEVC_AUTHORIZED_KEYS:-/etc/devc/keys/authorized_keys}
++session_env=${DEVC_SESSION_ENV:-/usr/local/lib/devc/session.env}
+ hostdir=${DEVC_HOSTKEY_DIR:-/var/lib/devc/hostkeys}
+ user=$(id -un)
+ 
+@@ -30,6 +33,18 @@ if [[ ! -s $hostkey ]]; then
+     mv "$hostkey.new" "$hostkey"
+ fi
+ 
++# sshd gives each session a fresh environment (no PAM here), so the image's ENV
++# is passed on with SetEnv, which also covers `ssh host command` (no profile).
++setenv=
++if [[ -r $session_env ]]; then
++    while IFS= read -r line; do
++        [[ -z $line ]] && continue
++        [[ $line =~ ^[A-Za-z_][A-Za-z0-9_]*=[^[:space:]\"\']*$ ]] ||
++            { echo "devc-sshd: not a plain NAME=value line in $session_env: $line" >&2; exit 1; }
++        setenv+=" $line"
++    done <"$session_env"
++fi
++
+ conf=$(mktemp)
+ cat >"$conf" <<CONF
+ Port $port
+@@ -51,6 +66,7 @@ AllowTcpForwarding yes
+ X11Forwarding no
+ PrintMotd no
+ AcceptEnv LANG LC_*
++${setenv:+SetEnv${setenv}}
+ Subsystem sftp /usr/lib/openssh/sftp-server
+ CONF
+ 
+diff --git a/manifests/devcontainer/resourceset.yaml b/manifests/devcontainer/resourceset.yaml
+index d4afa65..8335c02 100644
+--- a/manifests/devcontainer/resourceset.yaml
++++ b/manifests/devcontainer/resourceset.yaml
+@@ -172,11 +172,14 @@ spec:
+                 - { name: state, mountPath: /home/dev/.devc/personal, subPath: .devc/personal }
+                 - { name: state, mountPath: /var/lib/devc/hostkeys, subPath: hostkeys }
+                 - { name: state, mountPath: /home/dev/.local, subPath: .local }
+-                - { name: authorized-keys, mountPath: /etc/devc/authorized_keys, subPath: authorized_keys, readOnly: true }
+-                # Single-file (subPath) mounts: the image's CA refresh rejects
+-                # symlinks, which a whole ConfigMap directory is made of.
+-                - { name: site-config, mountPath: /etc/devcontainer/site/site.env, subPath: site.env, readOnly: true }
+-                - { name: site-config, mountPath: /etc/devcontainer/site/ca/site-ca.crt, subPath: site-ca.crt, readOnly: true }
++                # ConfigMaps are mounted as whole directories, never by subPath:
++                # kubelet refreshes a directory mount in a running Pod, and a
++                # subPath mount never updates. So a Roster key change or
++                # revocation reaches the Pod without a restart (sshd reads
++                # /etc/devc/keys/authorized_keys at every login), and Site
++                # Config's keys are whatever the network names them.
++                - { name: authorized-keys, mountPath: /etc/devc/keys, readOnly: true }
++                - { name: site-config, mountPath: /etc/devcontainer/site, readOnly: true }
+           volumes:
+             - name: authorized-keys
+               configMap:
+@@ -184,6 +187,8 @@ spec:
+             - name: site-config
+               configMap:
+                 name: site-config
++                # No Site Config yet is not a reason to keep a Pod from starting.
++                optional: true
+       volumeClaimTemplates:
+         - metadata:
+             name: state
