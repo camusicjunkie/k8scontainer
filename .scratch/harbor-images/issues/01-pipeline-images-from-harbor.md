@@ -53,12 +53,12 @@ Checked on 2026-12-12 by running `dhi.io/debian-base:trixie-dev@sha256:f90fd43câ
 | `fuse-overlayfs` | â€” | no | DHI 1.14 | DHI apt |
 
 - Installed and tried: `flux-cli envsubst --strict` applies `${X:=default}` as `tests/render.sh` needs. DHI's `flux-operator` package only runs the controller.
+- Python 3.13 works. On the DHI base with apt's `python3` (3.13.5) and `python3-yaml`, `tests/all.sh --files` and `tests/policy.sh` pass against `tests/render.sh`'s output (2026-12-13). The jobs' 3.12 pin can follow DHI's Python.
 - Whether dhi.io publishes ready-made images for these tools wasn't settled. Every lookup of a `latest` tag came back "not found", which may only mean DHI doesn't publish a `latest` tag. The DHI catalog answers it.
 
 ## Open
 
 - **The `flux` command name.** DHI installs `flux-cli`. Either `tests/render.sh` calls `flux-cli`, or the runner's image adds a `flux` symlink.
-- **Python 3.13.** DHI's apt Python is 3.13, and the jobs pin 3.12 today. The checks use only the standard library and PyYAML, but they haven't run on 3.13.
 - **`buildah` and `skopeo` versions.** Either take Debian's 1.39.3 and 1.18.0 or bake in the pinned 1.46.1 and 1.25.1. buildah 1.39 hasn't been tried with the Dockerfile's `RUN --mount=type=bind`.
 - **Building the runner's image offline.** Its apt installs need `deb.debian.org` and `dhi.io/deb`, which have to be reachable or mirrored where the image is built.
 
