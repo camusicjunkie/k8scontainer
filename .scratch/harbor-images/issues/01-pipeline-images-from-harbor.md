@@ -2,7 +2,7 @@
 
 **What to build:** the GitLab pipeline pulls no image from the Internet. Today every job's `image:` names a public registry: `quay.io/buildah/stable`, `docker.io/koalaman/shellcheck-alpine`, `docker.io/hadolint/hadolint`, `python:â€¦-slim-bookworm`, `quay.io/skopeo/stable`, and the render job's `ghcr.io/controlplaneio-fluxcd/flux-operator-cli` (ci-render-checks 01). Buildah also pulls the Dockerfiles' bases from upstream: `DHI_BASE` from dhi.io, `BREW_IMAGE` from ghcr.io, and `HADOLINT_IMAGE` from docker.io. Afterwards each of them comes from Harbor, the way the Gitops repository runs its images.
 
-**Blocked by:** the runner's image (decision 5). Its current Dockerfile comes into a project of its own on Monday 2026-12-14. The Gitops mirror entries are also needed before the job images can switch.
+**Blocked by:** the runner's image (decision 5), a new image in the work's image repository. The Gitops mirror entries are also needed before the job images can switch.
 
 **Status:** needs-triage
 
@@ -12,7 +12,14 @@
 2. **Base images come from Harbor too,** not only job images. (User, 2026-12-11.)
 3. **The mirror inventory lives in the Gitops repository, not here.** Gitops lists every image it mirrors into Harbor in `bootstrap/mirror/*.yaml` (`flux mirror` Configs: an upstream `source` and a Harbor `destination`, grouped by user, such as `gitlab/gitlab-opentofu`), and `bootstrap/mirror/mirror.sh` syncs them. This repo's pipeline images get entries there, in a Gitops PR of their own. This repo only switches its references to those destinations. The user doesn't want the inventory in the repo that moves into Gitops. (User, 2026-12-12.)
 4. **The work runner is a Kubernetes executor with no Internet access.** Each job runs in the image it names. A tool that no dhi.io image provides is baked into the runner's image instead of pulled from a public registry. (User, 2026-12-12.)
-5. **One shared automation image, in a project of its own.** The work runner already runs one image for all automation: Gitops' pipeline names it `$TOFU_CI_IMAGE` ("CI image with tofu, kubectl, curl, and provider mirror"). The user built it locally for the Packer build, and its Dockerfile isn't in any repo yet. The tools in "Tools the jobs need" go into that image, not a second one, so there's one `kubectl` and one place for the pins. Its Dockerfile goes into its own project, not this repo or Gitops. That project builds, tests and publishes it from the DHI base, the way this repo's pipeline builds the Standard Image. The first PR there commits the Dockerfile as it is today. (User, 2026-12-13.)
+5. **A new image of its own, in the work's existing image repository.** ~~One shared automation image (`$TOFU_CI_IMAGE`)~~ (2026-12-13). That decision was a mix-up. The Dockerfile the user brought on 2026-12-14 is the Packer builder's image: packer, govc, Packer plugins and Ansible, with `ENTRYPOINT ["/usr/bin/packer"]`. It has no tofu and no kubectl, so it isn't Gitops' `$TOFU_CI_IMAGE`. The packer-builder image's Dockerfile already lives in a work repository that holds image builds, one directory per image, with a buildah image beside it. The tools in "Tools the jobs need" go into a new image directory in that repository, `ci-checks/` (user, 2026-12-14, "for now"). It builds from the DHI base, the way the packer-builder's final stage does. The packer-builder image stays a Packer image. (User, 2026-12-14.)
+   - The work repository's existing buildah image is `quay.io/buildah/stable:v1.43.2` with `STORAGE_DRIVER=vfs` and `BUILDAH_ISOLATION=chroot`. vfs needs no `/dev/fuse` in the pod.
+   - Its image builds fetch from the Internet: Docker Hub, HashiCorp's apt repository, GitHub releases, PyPI and Galaxy.
+   - k8scontainer is public, so the work repository's host, group path and CA certificates stay out of this repo.
+6. **`build`, `selftest` and `publish` run in the work repository's existing buildah image,** bumped from v1.43.2 to the pinned 1.46.1. It runs with vfs storage and chroot isolation, so the pod needs no `/dev/fuse`. `publish` changes from `skopeo copy` to `buildah push`, so the pipeline no longer needs skopeo. buildah, skopeo and fuse-overlayfs stay out of the new tools image. (User, 2026-12-14.)
+7. **`flux` is a symlink.** The new image adds `/usr/local/bin/flux` pointing at DHI's `flux-cli`. `tests/render.sh` keeps calling `flux`. (User, 2026-12-14.)
+8. **The new image's repository owns the versions of its tools.** `release/update-pins.py` drops the `shellcheck` and `flux-operator-cli` groups, and no longer touches the `hadolint` job. It keeps `dhi`, `brew` and the Dockerfile's `HADOLINT_IMAGE`, and gains the new image's digest. (User, 2026-12-14.)
+9. **Jobs name the images by variable:** `image: $CI_TOOLS_IMAGE` for `checks`, `shellcheck`, `hadolint`, `render` and `policy`, and `$BUILDAH_IMAGE` for `build`, `selftest` and `publish`. Both are set at the group level, the way Gitops sets `$TOFU_CI_IMAGE`. (User, 2026-12-14.)
 
 ## Tools the jobs need
 
@@ -25,9 +32,9 @@ Every tool the pipeline runs, by job. Each one comes from a dhi.io image or is b
 | `hadolint` | `hadolint` 2.15.1 (must match the Dockerfile's `HADOLINT_IMAGE`), `sh`, `sed`, `grep` | `tests/lint.sh hadolint` |
 | `render` | `kubectl` (only `kubectl kustomize`), `flux` 2.10.2 (only `flux envsubst`), `flux-operator` 0.65.0 (only `build resourceset`), `flux-schema` with its schema files at `/catalog/latest`, `sh`, `awk`, `base64` (`-w0`), `grep`, `cat`, `basename`, `dirname` | `tests/render.sh` |
 | `policy` | `bash`, `python3` 3.12, PyYAML 6.0.2, `grep` | `tests/policy.sh` |
-| `build` | `buildah` 1.46.1 with `fuse-overlayfs` (the pod needs `/dev/fuse` and user namespaces) | `buildah build`, `buildah push` |
+| `build` | `buildah` 1.46.1, vfs and chroot (decision 6) | `buildah build`, `buildah push` |
 | `selftest` | `buildah` 1.46.1 | `buildah run --network none` on the candidate |
-| `publish` | `skopeo` 1.25.1 | `skopeo copy` to Harbor |
+| `publish` | `buildah` 1.46.1 (decision 6; was `skopeo` 1.25.1) | `buildah push` to Harbor |
 
 - PyYAML is the only Python package the checks import. Everything else is the standard library.
 - The four `render` tools and `/catalog` come from the `flux-operator-cli` v0.65.0 image together. Without the local schema files, `flux-schema` downloads them from GitHub.
@@ -59,21 +66,14 @@ Checked on 2026-12-12 by running `dhi.io/debian-base:trixie-dev@sha256:f90fd43câ
 
 ## Open
 
-- **The runner's image project** (decision 5) does not exist yet. Settle there:
-  - its name;
-  - whether `release/update-pins.py`'s groups for these tools move with it;
-  - the variable name this repo's jobs use for it. Gitops uses `$TOFU_CI_IMAGE`.
-
-- **The `flux` command name.** DHI installs `flux-cli`. Either `tests/render.sh` calls `flux-cli`, or the runner's image adds a `flux` symlink.
-- **`buildah` and `skopeo` versions.** Either take Debian's 1.39.3 and 1.18.0 or bake in the pinned 1.46.1 and 1.25.1. buildah 1.39 hasn't been tried with the Dockerfile's `RUN --mount=type=bind`.
-- **Building the runner's image offline.** Its apt installs need `deb.debian.org` and `dhi.io/deb`, which have to be reachable or mirrored where the image is built.
+- **Building the new image.** Its apt installs need `deb.debian.org` and `dhi.io/deb`, and the flux-operator CLI and hadolint come from their images. Where it's built, those have to be reachable or mirrored. The work repository's existing builds already fetch from the Internet.
+- **hadolint has to match across two repositories.** The `hadolint` job's version must match the Dockerfile's `HADOLINT_IMAGE`. The job's version now lives in the new image, and `HADOLINT_IMAGE` stays here.
 
 - Jobs that fetch at run time fail on the work runner: `checks` and `policy` run `pip install pyyaml` from PyPI, and `shellcheck` runs `apk add git`. Those tools have to be in the job's image already.
 - The Kubernetes executor is unproven. The lab runner is a Docker executor, so these haven't been tried:
-  - finding `/busybox/sh` in the distroless render image;
-  - the nonroot user (65532) writing `rendered/`;
+  - the nonroot user writing `rendered/`;
   - `policy` getting `render`'s artifact;
-  - `buildah` getting `/dev/fuse` and user namespaces in a pod.
+  - `buildah` with vfs and chroot in a pod (decision 6). The work repository's buildah image is built for this, but hasn't run this repo's `build` or `selftest`.
 
 - The destination names are picked in the Gitops PR, by Gitops' conventions. Gitops mirrors Flux images as `${HARBOR_PROJECT}/flux/<name>` (`bootstrap/mirror/bootstrap.yaml`, beside `flux-operator-bootstrap`), which would make the render image `flux/flux-operator-cli`.
 - `release/update-pins.py` looks digests up upstream, and `.github/run-gitlab-job.py` pulls upstream. Both need each Harbor reference's upstream source, which lives in Gitops' inventory. Decide how this repo gets it.
