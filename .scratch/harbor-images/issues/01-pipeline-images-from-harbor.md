@@ -17,7 +17,8 @@
    - Its image builds fetch from the Internet: Docker Hub, HashiCorp's apt repository, GitHub releases, PyPI and Galaxy.
    - k8scontainer is public, so the work repository's host, group path and CA certificates stay out of this repo.
 6. **`build`, `selftest` and `publish` run in the work repository's existing buildah image,** bumped from v1.43.2 to the pinned 1.46.1. It runs with vfs storage and chroot isolation, so the pod needs no `/dev/fuse`. `publish` changes from `skopeo copy` to `buildah push`, so the pipeline no longer needs skopeo. buildah, skopeo and fuse-overlayfs stay out of the new tools image. (User, 2026-12-14.)
-7. **`flux` is a symlink.** The new image adds `/usr/local/bin/flux` pointing at DHI's `flux-cli`. `tests/render.sh` keeps calling `flux`. (User, 2026-12-14.)
+7. **The Flux tools and kubectl come from the flux-operator CLI image.** `flux`, `flux-operator`, `flux-schema`, `/catalog` and `kubectl` are copied from that image as static binaries, all pinned by its one digest. They're the same binaries the `render` job runs today, so there's no `flux` symlink and `tests/render.sh` doesn't change. ~~A `flux` symlink to DHI's `flux-cli`~~ (2026-12-14). (User, 2026-12-14.)
+   - Brew was looked at and rejected (2026-12-14). Its `flux`, `flux-operator` and `kubernetes-cli` are static, but brew has no `flux-schema` and no catalog, so the CLI image is needed anyway. Brew also installs the latest version, not a pin. Brew's `shellcheck` and `hadolint` need brew's gmp, libffi and libstdc++ and glibc 2.38, so they stay from DHI's apt and the hadolint image.
 8. **The new image's repository owns the versions of its tools.** `release/update-pins.py` drops the `shellcheck` and `flux-operator-cli` groups, and no longer touches the `hadolint` job. It keeps `dhi`, `brew` and the Dockerfile's `HADOLINT_IMAGE`, and gains the new image's digest. (User, 2026-12-14.)
 9. **Jobs name the images by variable:** `image: $CI_CHECKS_IMAGE` for `checks`, `shellcheck`, `hadolint`, `render` and `policy`, and `$BUILDAH_IMAGE` for `build`, `selftest` and `publish`. Both are set at the group level, the way Gitops sets `$TOFU_CI_IMAGE`. (User, 2026-12-14.)
 
@@ -50,8 +51,8 @@ Checked on 2026-12-12 by running `dhi.io/debian-base:trixie-dev@sha256:f90fd43c�
 | `python3` | 3.12 | no | DHI 3.13.5 | DHI apt |
 | PyYAML | 6.0.2 | no | Debian `python3-yaml` 6.0.2 | Debian apt, or with the user's Python packages |
 | `git` | — | no | DHI 2.47.3 | DHI apt |
-| `kubectl` | — | no | DHI 1.36.2 (also `kubectl-1.33` to `-1.37`) | DHI apt |
-| `flux` | 2.10.2 | no | DHI `flux-cli` 2.10.2, installed as `/usr/bin/flux-cli` | DHI apt |
+| `kubectl` | — | no | DHI 1.36.2 (also `kubectl-1.33` to `-1.37`) | flux-operator CLI image, 1.37.4 (decision 7) |
+| `flux` | 2.10.2 | no | DHI `flux-cli` 2.10.2, installed as `/usr/bin/flux-cli` | flux-operator CLI image (decision 7) |
 | `flux-operator` CLI | 0.65.0 | no | none. DHI's `flux-operator` package is the in-cluster controller and has no `build` command | baked in from `flux-operator-cli` v0.65.0 |
 | `flux-schema` + `/catalog` | from the CLI image | no | none | baked in from `flux-operator-cli` v0.65.0 |
 | `shellcheck` | 0.10.0 | no | Debian 0.10.0 | Debian apt |
