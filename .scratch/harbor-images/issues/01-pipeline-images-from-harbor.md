@@ -19,7 +19,7 @@
 6. **`build`, `selftest` and `publish` run in the work repository's existing buildah image,** bumped from v1.43.2 to the pinned 1.46.1. It runs with vfs storage and chroot isolation, so the pod needs no `/dev/fuse`. `publish` changes from `skopeo copy` to `buildah push`, so the pipeline no longer needs skopeo. buildah, skopeo and fuse-overlayfs stay out of the new tools image. (User, 2026-12-14.)
 7. **`flux` is a symlink.** The new image adds `/usr/local/bin/flux` pointing at DHI's `flux-cli`. `tests/render.sh` keeps calling `flux`. (User, 2026-12-14.)
 8. **The new image's repository owns the versions of its tools.** `release/update-pins.py` drops the `shellcheck` and `flux-operator-cli` groups, and no longer touches the `hadolint` job. It keeps `dhi`, `brew` and the Dockerfile's `HADOLINT_IMAGE`, and gains the new image's digest. (User, 2026-12-14.)
-9. **Jobs name the images by variable:** `image: $CI_TOOLS_IMAGE` for `checks`, `shellcheck`, `hadolint`, `render` and `policy`, and `$BUILDAH_IMAGE` for `build`, `selftest` and `publish`. Both are set at the group level, the way Gitops sets `$TOFU_CI_IMAGE`. (User, 2026-12-14.)
+9. **Jobs name the images by variable:** `image: $CI_CHECKS_IMAGE` for `checks`, `shellcheck`, `hadolint`, `render` and `policy`, and `$BUILDAH_IMAGE` for `build`, `selftest` and `publish`. Both are set at the group level, the way Gitops sets `$TOFU_CI_IMAGE`. (User, 2026-12-14.)
 
 ## Tools the jobs need
 
