@@ -2,7 +2,7 @@
 
 **What to build:** the GitLab pipeline pulls no image from the Internet. Today every job's `image:` names a public registry: `quay.io/buildah/stable`, `docker.io/koalaman/shellcheck-alpine`, `docker.io/hadolint/hadolint`, `python:…-slim-bookworm`, `quay.io/skopeo/stable`, and the render job's `ghcr.io/controlplaneio-fluxcd/flux-operator-cli` (ci-render-checks 01). Buildah also pulls the Dockerfiles' bases from upstream: `DHI_BASE` from dhi.io, `BREW_IMAGE` from ghcr.io, and `HADOLINT_IMAGE` from docker.io. Afterwards each of them comes from Harbor, the way the Gitops repository runs its images.
 
-**Blocked by:** the runner's image (decision 5), a new image in the work's image repository. The Gitops mirror entries are also needed before the job images can switch.
+**Blocked by:** the runner's image (decision 5), the work image repository's buildah image with the check tools added. The Gitops mirror entries are also needed before the job images can switch.
 
 **Status:** needs-triage
 
@@ -12,21 +12,25 @@
 2. **Base images come from Harbor too,** not only job images. (User, 2026-12-11.)
 3. **The mirror inventory lives in the Gitops repository, not here.** Gitops lists every image it mirrors into Harbor in `bootstrap/mirror/*.yaml` (`flux mirror` Configs: an upstream `source` and a Harbor `destination`, grouped by user, such as `gitlab/gitlab-opentofu`), and `bootstrap/mirror/mirror.sh` syncs them. This repo's pipeline images get entries there, in a Gitops PR of their own. This repo only switches its references to those destinations. The user doesn't want the inventory in the repo that moves into Gitops. (User, 2026-12-12.)
 4. **The work runner is a Kubernetes executor with no Internet access.** Each job runs in the image it names. A tool that no dhi.io image provides is baked into the runner's image instead of pulled from a public registry. (User, 2026-12-12.)
-5. **A new image of its own, in the work's existing image repository.** ~~One shared automation image (`$TOFU_CI_IMAGE`)~~ (2026-12-13). That decision was a mix-up. The Dockerfile the user brought on 2026-12-14 is the Packer builder's image: packer, govc, Packer plugins and Ansible, with `ENTRYPOINT ["/usr/bin/packer"]`. It has no tofu and no kubectl, so it isn't Gitops' `$TOFU_CI_IMAGE`. The packer-builder image's Dockerfile already lives in a work repository that holds image builds, one directory per image, with a buildah image beside it. The tools in "Tools the jobs need" go into a new image directory in that repository, `ci-checks/` (user, 2026-12-14, "for now"). It builds from the DHI base, the way the packer-builder's final stage does. The packer-builder image stays a Packer image. (User, 2026-12-14.)
-   - The work repository's existing buildah image is `quay.io/buildah/stable:v1.43.2` with `STORAGE_DRIVER=vfs` and `BUILDAH_ISOLATION=chroot`. vfs needs no `/dev/fuse` in the pod.
+5. **Every job runs in one image: the work image repository's buildah image, with the check tools added.** The user keeps their image builds in a work repository, one directory per image (`buildah/`, `packer-builder/`). Its `buildah/Dockerfile` is `quay.io/buildah/stable` with `STORAGE_DRIVER=vfs`, `BUILDAH_FORMAT=docker` and `BUILDAH_ISOLATION=chroot`. vfs needs no `/dev/fuse` in the pod. Buildah is the pipeline's main tool (`build`, `selftest`, `publish`). The tools in "Tools the jobs need" are layered on top. There is no separate checks image. (User, 2026-12-15.)
+   - Superseded: ~~one shared automation image, `$TOFU_CI_IMAGE`~~ (2026-12-13). The Dockerfile brought on 2026-12-14 was the Packer builder's image, which has no tofu and no kubectl. ~~A new DHI-based `ci-checks/` image~~ (2026-12-14).
    - Its image builds fetch from the Internet: Docker Hub, HashiCorp's apt repository, GitHub releases, PyPI and Galaxy.
    - k8scontainer is public, so the work repository's host, group path and CA certificates stay out of this repo.
-6. **`build`, `selftest` and `publish` run in the work repository's buildah image, rebuilt on the DHI base** with Debian's `buildah` 1.39.3 and `netavark` (decision 10). ~~The existing `quay.io/buildah/stable` image, bumped to 1.46.1~~ (2026-12-14). dhi.io publishes no buildah or skopeo image. It does publish `kaniko`, `buildkit` and `crane`, but those would change `selftest`. The image runs as root with vfs storage and chroot isolation, so the pod needs no `/dev/fuse`. Debian's buildah ignores `STORAGE_DRIVER`, so `/etc/containers/storage.conf` sets vfs. `publish` changes from `skopeo copy` to `buildah push`, so the pipeline no longer needs skopeo. The pinned 1.46.1 becomes 1.39.3. (User, 2026-12-15.)
-   - Tried 2026-12-15 in Docker, privileged. `buildah build` with `RUN --mount=type=bind`, `buildah run --network none` and `buildah push` all work. Not tried yet: this repo's `image/Dockerfile` end to end, or a Kubernetes pod.
+6. **The buildah image moves from v1.43.2 to the pipeline's pin, v1.46.1, by digest.** Its base already has `python3` and `git` (Fedora 45). Fedora's `python3-pyyaml` 6.0.3 is added with dnf. `flux`, `flux-operator`, `flux-schema`, `/catalog` and `kubectl` come from the flux-operator CLI image (decision 7). `shellcheck` 0.10.0 and `hadolint` 2.15.1 are copied as static binaries from their official images. `publish` changes from `skopeo copy` to `buildah push`, so the pipeline no longer needs skopeo. (User, 2026-12-15.)
+   - Superseded: ~~the buildah image rebuilt on the DHI base with Debian's buildah 1.39.3~~ (2026-12-15). Debian stable freezes buildah at 1.39.3, and upstream buildah releases ship source only.
+   - Tried 2026-12-15 in Docker, image 350 MB:
+     - Offline, all of these pass: the image's self-test (30 checks), `tests/all.sh --files`, `lint-scripts.sh`, `lint.sh shellcheck`, `lint.sh hadolint`, `render.sh` and `policy.sh`.
+     - Privileged, these work: `buildah build` with `RUN --mount=type=bind`, `buildah run --network none` and `buildah push`.
+     - Not tried yet: this repo's `image/Dockerfile` end to end, or a Kubernetes pod.
 7. **The Flux tools and kubectl come from the flux-operator CLI image.** `flux`, `flux-operator`, `flux-schema`, `/catalog` and `kubectl` are copied from that image as static binaries, all pinned by its one digest. They're the same binaries the `render` job runs today, so there's no `flux` symlink and `tests/render.sh` doesn't change. ~~A `flux` symlink to DHI's `flux-cli`~~ (2026-12-14). (User, 2026-12-14.)
-   - Brew was looked at and rejected (2026-12-14). Its `flux`, `flux-operator` and `kubernetes-cli` are static, but brew has no `flux-schema` and no catalog, so the CLI image is needed anyway. Brew also installs the latest version, not a pin. Brew's `shellcheck` and `hadolint` need brew's gmp, libffi and libstdc++ and glibc 2.38, so they stay from DHI's apt and the hadolint image.
-8. **The new image's repository owns the versions of its tools.** `release/update-pins.py` drops the `shellcheck` and `flux-operator-cli` groups, and no longer touches the `hadolint` job. It keeps `dhi`, `brew` and the Dockerfile's `HADOLINT_IMAGE`, and gains the new image's digest. (User, 2026-12-14.)
-9. **Jobs name the images by variable:** `image: $CI_CHECKS_IMAGE` for `checks`, `shellcheck`, `hadolint`, `render` and `policy`, and `$BUILDAH_IMAGE` for `build`, `selftest` and `publish`. Both are set at the group level, the way Gitops sets `$TOFU_CI_IMAGE`. (User, 2026-12-14.)
-10. **Images start from dhi.io; the tools in them come from their official distributions.** The user has made dhi.io "pretty much a hard requirement" for images, because DHI images carry fewer vulnerabilities to correct. It covers images only. Tools inside an image come from each tool's official distribution, the way the packer-builder image installs packer from HashiCorp and govc from GitHub on a DHI base. All Flux tools come from the official Flux distributions (decision 7). (User, 2026-12-15.)
+   - Brew was looked at and rejected (2026-12-14). Its `flux`, `flux-operator` and `kubernetes-cli` are static, but brew has no `flux-schema` and no catalog, so the CLI image is needed anyway. Brew also installs the latest version, not a pin. Brew's `shellcheck` and `hadolint` need brew's gmp, libffi and libstdc++ and glibc 2.38, so they come from their official images.
+8. **The buildah image's repository owns the versions of its tools.** `release/update-pins.py` drops the `shellcheck` and `flux-operator-cli` groups, and no longer touches the `hadolint` job. It keeps `dhi`, `brew` and the Dockerfile's `HADOLINT_IMAGE`, and gains the buildah image's digest. (User, 2026-12-14.)
+9. **Every job names the image by one variable, `image: $BUILDAH_IMAGE`,** set at the group level the way Gitops sets `$TOFU_CI_IMAGE`. ~~`$CI_CHECKS_IMAGE` and `$BUILDAH_IMAGE`~~ (2026-12-14). (User, 2026-12-15.)
+10. **Use a dhi.io image when one already has the tools; otherwise build your own on whatever base suits the main tool.** The user uses DHI for images that already contain what they need, because those carry fewer vulnerabilities. If DHI has no such image, they make their own. Tools come from their official distributions, the way the packer-builder image installs packer from HashiCorp and govc from GitHub. dhi.io has no buildah image, so the buildah image stays on `quay.io/buildah/stable`. (User, 2026-12-15.)
 
 ## Tools the jobs need
 
-Every tool the pipeline runs, by job. Each one comes from a dhi.io image or is baked into the runner's image (decision 4). The runner's image starts from the DHI base the Dockerfile already pins (`DHI_BASE`, `dhi.io/debian-base:trixie-dev`), and the user adds PyYAML there with the other Python packages (user, 2026-12-12). "Where each tool comes from" below says what that base has.
+Every tool the pipeline runs, by job. All of them are in the one buildah image (decision 5). "Where each tool comes from" below says where each comes from.
 
 | Job | Tools (pinned version) | Used for |
 |---|---|---|
@@ -35,9 +39,9 @@ Every tool the pipeline runs, by job. Each one comes from a dhi.io image or is b
 | `hadolint` | `hadolint` 2.15.1 (must match the Dockerfile's `HADOLINT_IMAGE`), `sh`, `sed`, `grep` | `tests/lint.sh hadolint` |
 | `render` | `kubectl` (only `kubectl kustomize`), `flux` 2.10.2 (only `flux envsubst`), `flux-operator` 0.65.0 (only `build resourceset`), `flux-schema` with its schema files at `/catalog/latest`, `sh`, `awk`, `base64` (`-w0`), `grep`, `cat`, `basename`, `dirname` | `tests/render.sh` |
 | `policy` | `bash`, `python3` 3.12, PyYAML 6.0.2, `grep` | `tests/policy.sh` |
-| `build` | `buildah` 1.39.3 (Debian, on the DHI base), vfs and chroot (decision 6) | `buildah build`, `buildah push` |
-| `selftest` | `buildah` 1.39.3 | `buildah run --network none` on the candidate |
-| `publish` | `buildah` 1.39.3 (decision 6; was `skopeo` 1.25.1) | `buildah push` to Harbor |
+| `build` | `buildah` 1.46.1, vfs and chroot (decision 6) | `buildah build`, `buildah push` |
+| `selftest` | `buildah` 1.46.1 | `buildah run --network none` on the candidate |
+| `publish` | `buildah` 1.46.1 (decision 6; was `skopeo` 1.25.1) | `buildah push` to Harbor |
 
 - PyYAML is the only Python package the checks import. Everything else is the standard library.
 - The four `render` tools and `/catalog` come from the `flux-operator-cli` v0.65.0 image together. Without the local schema files, `flux-schema` downloads them from GitHub.
@@ -45,32 +49,26 @@ Every tool the pipeline runs, by job. Each one comes from a dhi.io image or is b
 
 ### Where each tool comes from
 
-Checked on 2026-12-12 by running `dhi.io/debian-base:trixie-dev@sha256:f90fd43c…` and querying its apt sources. Those are Debian trixie plus DHI's own repository, `dhi.io/deb/debian/main`.
+In the buildah image (decisions 5–7), checked on 2026-12-15 against `quay.io/buildah/stable:v1.46.1@sha256:ed2d2618…` (Fedora 45).
 
-| Tool | Pipeline pin | In the base | Through apt | Source |
-|---|---|---|---|---|
-| `bash`, `sh`, `sed`, `grep`, `awk` (mawk), `base64` (GNU), `sort`, `mktemp`, `head`, `tr`, `xargs`, `wc`, `cp`, `cat`, `basename`, `dirname`, `tar` | — | yes | — | base |
-| `python3` | 3.12 | no | DHI 3.13.5 | DHI apt |
-| PyYAML | 6.0.2 | no | Debian `python3-yaml` 6.0.2 | Debian apt, or with the user's Python packages |
-| `git` | — | no | DHI 2.47.3 | DHI apt |
-| `kubectl` | — | no | DHI 1.36.2 (also `kubectl-1.33` to `-1.37`) | flux-operator CLI image, 1.37.4 (decision 7) |
-| `flux` | 2.10.2 | no | DHI `flux-cli` 2.10.2, installed as `/usr/bin/flux-cli` | flux-operator CLI image (decision 7) |
-| `flux-operator` CLI | 0.65.0 | no | none. DHI's `flux-operator` package is the in-cluster controller and has no `build` command | baked in from `flux-operator-cli` v0.65.0 |
-| `flux-schema` + `/catalog` | from the CLI image | no | none | baked in from `flux-operator-cli` v0.65.0 |
-| `shellcheck` | 0.10.0 | no | Debian 0.10.0 | Debian apt |
-| `hadolint` | 2.15.1 | no | none | baked in from `hadolint/hadolint:v2.15.1-debian` |
-| `buildah` | 1.46.1 | no | Debian 1.39.3 only | Debian apt (older) or baked in |
-| `skopeo` | 1.25.1 | no | Debian 1.18.0 only | Debian apt (older) or baked in |
-| `fuse-overlayfs` | — | no | DHI 1.14 | DHI apt |
+| Tool | Pipeline pin | Source |
+|---|---|---|
+| `bash`, `sh`, `sed`, `grep`, `awk`, `base64`, `sort`, `mktemp`, `head`, `tr`, `xargs`, `wc`, `cp`, `cat`, `basename`, `dirname` | — | the base |
+| `python3` | 3.12 | the base, Fedora's 3.15.2. `tests/all.sh --files` and `tests/policy.sh` pass on it |
+| PyYAML | 6.0.2 | Fedora `python3-pyyaml` 6.0.3, dnf |
+| `git` | — | the base |
+| `buildah` | 1.46.1 | the base |
+| `flux` 2.10.2, `flux-operator` 0.65.0, `flux-schema` + `/catalog`, `kubectl` 1.37.4 | from the CLI image | copied from `flux-operator-cli` v0.65.0, static |
+| `shellcheck` | 0.10.0 | copied from `koalaman/shellcheck-alpine:v0.10.0`, static. Fedora has 0.11.0 |
+| `hadolint` | 2.15.1 | copied from `hadolint/hadolint:v2.15.1-debian`, static |
 
-- Installed and tried: `flux-cli envsubst --strict` applies `${X:=default}` as `tests/render.sh` needs. DHI's `flux-operator` package only runs the controller.
-- Python 3.13 works. On the DHI base with apt's `python3` (3.13.5) and `python3-yaml`, `tests/all.sh --files` and `tests/policy.sh` pass against `tests/render.sh`'s output (2026-12-13). The jobs' 3.12 pin can follow DHI's Python.
-- Whether dhi.io publishes ready-made images for these tools wasn't settled. Every lookup of a `latest` tag came back "not found", which may only mean DHI doesn't publish a `latest` tag. The DHI catalog answers it.
+- dhi.io was checked on 2026-12-15 against its public catalog (`github.com/docker-hardened-images/catalog`, 863 images). It has `shellcheck`, `python`, `kubectl`, `flux-cli` and `git` images, and `kaniko`, `buildkit` and `crane`. It has no `buildah`, `skopeo`, `hadolint` or flux-operator CLI image.
+- An earlier table checked what the DHI base `dhi.io/debian-base:trixie-dev` offers through apt (2026-12-12/13). It's superseded by decision 10, and it's in git history.
 
 ## Open
 
-- **Building the new image.** Its apt installs need `deb.debian.org` and `dhi.io/deb`, and the flux-operator CLI and hadolint come from their images. Where it's built, those have to be reachable or mirrored. The work repository's existing builds already fetch from the Internet.
-- **hadolint has to match across two repositories.** The `hadolint` job's version must match the Dockerfile's `HADOLINT_IMAGE`. The job's version now lives in the new image, and `HADOLINT_IMAGE` stays here.
+- **Building the buildah image.** Its dnf install and the three upstream images it copies from (flux-operator CLI, shellcheck, hadolint) have to be reachable or mirrored where it's built. The work repository's existing builds already fetch from the Internet.
+- **hadolint has to match across two repositories.** The `hadolint` job's version must match the Dockerfile's `HADOLINT_IMAGE`. The job's version now lives in the buildah image, and `HADOLINT_IMAGE` stays here.
 
 - Jobs that fetch at run time fail on the work runner: `checks` and `policy` run `pip install pyyaml` from PyPI, and `shellcheck` runs `apk add git`. Those tools have to be in the job's image already.
 - The Kubernetes executor is unproven. The lab runner is a Docker executor, so these haven't been tried:
