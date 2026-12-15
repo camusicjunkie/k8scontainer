@@ -34,6 +34,15 @@
 8. **The buildah image's repository owns the versions of its tools.** `release/update-pins.py` drops the `shellcheck` and `flux-operator-cli` groups, and no longer touches the `hadolint` job. It keeps `dhi`, `brew` and the Dockerfile's `HADOLINT_IMAGE`, and gains the buildah image's digest. (User, 2026-12-14.)
 9. **Every job names the image by one variable, `image: $BUILDAH_IMAGE`,** set at the group level the way Gitops sets `$TOFU_CI_IMAGE`. ~~`$CI_CHECKS_IMAGE` and `$BUILDAH_IMAGE`~~ (2026-12-14). (User, 2026-12-15.)
 10. **Use a dhi.io image when one already has the tools; otherwise build your own on whatever base suits the main tool.** The user uses DHI for images that already contain what they need, because those carry fewer vulnerabilities. If DHI has no such image, they make their own. Tools come from their official distributions, the way the packer-builder image installs packer from HashiCorp and govc from GitHub. dhi.io has no buildah image, so the buildah image stays on `quay.io/buildah/stable`. (User, 2026-12-15.)
+11. **The build jobs run buildah rootless, in a namespace at the `baseline` Pod Security level, with no privileged mode.** (User, 2026-12-15: "I'm all for rootless.")
+    - **The pod:** runs as uid 1000, the base's `build` user, and keeps privilege escalation allowed, because `newuidmap` needs it. That's why it's baseline, not restricted. `hostUsers: false` is recommended on 1.33. buildah's storage goes on a real volume at `/home/build/.local/share/containers`: an `emptyDir`, or a generic ephemeral volume from a StorageClass.
+    - **The image:** adds `/etc/containers/storage.rootless.conf.d/30-native-overlay.conf` (`mount_program = ""`, `mountopt = "nodev"`). The base's `20-image_build.conf` sets `fuse-overlayfs`, which needs `/dev/fuse`, and `fsync=0`, which the kernel's overlay rejects.
+    - **Jobs:** set `STORAGE_DRIVER: overlay`.
+    - **Seccomp has to allow `unshare(CLONE_NEWUSER)`.** Docker's default profile blocks it. A pod with no seccomp profile runs unconfined, unless the kubelet's `SeccompDefault` is on, and baseline forbids setting `Unconfined` explicitly. So it depends on how VKS configures its kubelets. A test job on the work runner settles it.
+    - Tried 2026-12-15 in Docker, as uid 1000 with no privileges and only `--security-opt seccomp=unconfined`, on this repo's `image/Dockerfile` at 3b9b72d:
+      - build in 23 min (1360 s);
+      - overlay storage 6.1 GB, against vfs's 14 GB;
+      - `devc-selftest` under rootless isolation: 114 checks passed, in 40 s, against 90 s on vfs.
 
 ## Tools the jobs need
 
