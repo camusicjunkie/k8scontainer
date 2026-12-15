@@ -21,7 +21,14 @@
    - Tried 2026-12-15 in Docker, image 350 MB:
      - Offline, all of these pass: the image's self-test (30 checks), `tests/all.sh --files`, `lint-scripts.sh`, `lint.sh shellcheck`, `lint.sh hadolint`, `render.sh` and `policy.sh`.
      - Privileged, these work: `buildah build` with `RUN --mount=type=bind`, `buildah run --network none` and `buildah push`.
-     - Not tried yet: this repo's `image/Dockerfile` end to end, or a Kubernetes pod.
+     - Built this repo's `image/Dockerfile` end to end at 3b9b72d, as the `build` job does, in Docker with 16 CPUs and a home Internet connection:
+       - `buildah build`: 22 min (1324 s). vfs storage afterwards: 14 GB.
+       - The image: 6.6 GB unpacked and 1.9 GB compressed, 11 layers.
+       - `devc-selftest` under `buildah run --network none`: 114 checks passed, in 90 s.
+       - `buildah push` to the lab registry: 101 s.
+       - So the `build` pod needs at least about 16 GB of ephemeral storage, or an `emptyDir` at `/var/lib/containers`.
+       - One `buildah push` to an `oci-archive` on a Windows bind mount failed with "Digest did not match". Pushing to the registry and to an archive in the storage volume both passed, so it was the bind mount.
+     - Not tried yet: a Kubernetes pod.
 7. **The Flux tools and kubectl come from the flux-operator CLI image.** `flux`, `flux-operator`, `flux-schema`, `/catalog` and `kubectl` are copied from that image as static binaries, all pinned by its one digest. They're the same binaries the `render` job runs today, so there's no `flux` symlink and `tests/render.sh` doesn't change. ~~A `flux` symlink to DHI's `flux-cli`~~ (2026-12-14). (User, 2026-12-14.)
    - Brew was looked at and rejected (2026-12-14). Its `flux`, `flux-operator` and `kubernetes-cli` are static, but brew has no `flux-schema` and no catalog, so the CLI image is needed anyway. Brew also installs the latest version, not a pin. Brew's `shellcheck` and `hadolint` need brew's gmp, libffi and libstdc++ and glibc 2.38, so they come from their official images.
 8. **The buildah image's repository owns the versions of its tools.** `release/update-pins.py` drops the `shellcheck` and `flux-operator-cli` groups, and no longer touches the `hadolint` job. It keeps `dhi`, `brew` and the Dockerfile's `HADOLINT_IMAGE`, and gains the buildah image's digest. (User, 2026-12-14.)
