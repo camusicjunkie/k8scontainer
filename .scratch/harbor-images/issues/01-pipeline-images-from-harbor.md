@@ -67,6 +67,14 @@ In the buildah image (decisions 5–7), checked on 2026-12-15 against `quay.io/b
 
 ## Open
 
+- **A validation checklist, when the work is done.** The user asked for one (2026-12-15). It goes into `docs/e2e-checklist.md` as a new section after 11, "The pipeline's linter jobs", and covers what only the work runner can prove:
+  - the buildah image built and published to Harbor, and its self-test run;
+  - every job pulling `$BUILDAH_IMAGE` from Harbor with no Internet;
+  - each job's red case, such as the `render` mount-path change in ci-render-checks 01;
+  - `build` on vfs, with its time and disk use against the pod's ephemeral-storage limit;
+  - `selftest` and `publish` through `buildah push`;
+  - `update-pins.py` after its groups drop.
+
 - **Building the buildah image.** Its dnf install and the three upstream images it copies from (flux-operator CLI, shellcheck, hadolint) have to be reachable or mirrored where it's built. The work repository's existing builds already fetch from the Internet.
 - **hadolint has to match across two repositories.** The `hadolint` job's version must match the Dockerfile's `HADOLINT_IMAGE`. The job's version now lives in the buildah image, and `HADOLINT_IMAGE` stays here.
 
