@@ -49,6 +49,12 @@
     - The jobs pick their runner by tag, through variables, so the runners' tag names stay out of this public repo: `tags: [$BUILD_RUNNER_TAG]` on the buildah jobs, `tags: [$CHECKS_RUNNER_TAG]` on the rest.
     - The runner's `[runners.docker]`: `privileged = false`, `security_opt = ["seccomp=unconfined"]`, and a volume at `/home/build/.local/share/containers` (decision 11). A path-only `volumes` entry is a runner cache volume and outlives the job: it keeps buildah's layer cache between builds, about 6 GB per concurrent job, unless `disable_cache = true`.
     - The job runs as uid 1000 through `[runners.docker]` `user = "1000"` or the job's `image: { docker: { user: "1000" } }`.
+    - The server runs Photon OS (no AppArmor). Its version decides the storage driver: Photon 5's kernel 6.1 runs the kernel's overlay rootless; Photon 4's 5.10 falls back to vfs, or to fuse-overlayfs with `devices = ["/dev/fuse"]`. Still to check: the version, `user.max_user_namespaces`, SELinux, and disk.
+13. **Candidates go through a Harbor project named `candidate`, not GitLab's registry.** The user wants one central place for images; GitLab's registry exists but isn't used. (User, 2026-12-16.)
+    - `build` pushes `$HARBOR_HOST/candidate/standard:<commit>-<pipeline id>`, `selftest` pulls it, and `publish` copies the tested digest within Harbor to the release repository. `CANDIDATE` and the three jobs' logins change from `$CI_REGISTRY` to Harbor; nothing else does.
+    - The robot account needs push on `candidate` and on the release project.
+    - `candidate` gets a tag retention policy that keeps images pushed in the last 7 days; Harbor's scheduled garbage collection frees the space. Each candidate is about 1.9 GB compressed.
+    - Leave scan-on-push off on `candidate`, or every pipeline's candidate is scanned. No tag immutability rule there; each candidate tag is unique anyway.
 
 ## Tools the jobs need
 
