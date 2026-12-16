@@ -11,7 +11,7 @@
 1. **Follow the Gitops repository's conventions.** This project is going to live in the Gitops project. Images are written as `$HARBOR_HOST/$HARBOR_PROJECT/<destination>:<tag>@<digest>`, as Gitops writes `${HARBOR_REGISTRY}/${HARBOR_PROJECT}/…`, with the GitLab Harbor integration's variable names. (User, 2026-12-11/12.)
 2. **Base images come from Harbor too,** not only job images. (User, 2026-12-11.)
 3. **The mirror inventory lives in the Gitops repository, not here.** Gitops lists every image it mirrors into Harbor in `bootstrap/mirror/*.yaml` (`flux mirror` Configs: an upstream `source` and a Harbor `destination`, grouped by user, such as `gitlab/gitlab-opentofu`), and `bootstrap/mirror/mirror.sh` syncs them. This repo's pipeline images get entries there, in a Gitops PR of their own. This repo only switches its references to those destinations. The user doesn't want the inventory in the repo that moves into Gitops. (User, 2026-12-12.)
-4. **The work runner is a Kubernetes executor with no Internet access.** Each job runs in the image it names. A tool that no dhi.io image provides is baked into the runner's image instead of pulled from a public registry. (User, 2026-12-12.)
+4. **The work runner is a Kubernetes executor with no Internet access.** Each job runs in the image it names. A tool that no dhi.io image provides is baked into the runner's image instead of pulled from a public registry. (User, 2026-12-12.) It runs the check jobs only; the buildah jobs run on the build runner (decision 12). (User, 2026-12-16.)
 5. **Every job runs in one image: the work image repository's buildah image, with the check tools added.** The user keeps their image builds in a work repository, one directory per image (`buildah/`, `packer-builder/`). Its `buildah/Dockerfile` is `quay.io/buildah/stable` with `STORAGE_DRIVER=vfs`, `BUILDAH_FORMAT=docker` and `BUILDAH_ISOLATION=chroot`. vfs needs no `/dev/fuse` in the pod. Buildah is the pipeline's main tool (`build`, `selftest`, `publish`). The tools in "Tools the jobs need" are layered on top. There is no separate checks image. (User, 2026-12-15.)
    - Superseded: ~~one shared automation image, `$TOFU_CI_IMAGE`~~ (2026-12-13). The Dockerfile brought on 2026-12-14 was the Packer builder's image, which has no tofu and no kubectl. ~~A new DHI-based `ci-checks/` image~~ (2026-12-14).
    - Its image builds fetch from the Internet: Docker Hub, HashiCorp's apt repository, GitHub releases, PyPI and Galaxy.
@@ -26,23 +26,29 @@
        - The image: 6.6 GB unpacked and 1.9 GB compressed, 11 layers.
        - `devc-selftest` under `buildah run --network none`: 114 checks passed, in 90 s.
        - `buildah push` to the lab registry: 101 s.
-       - So the `build` pod needs at least about 16 GB of ephemeral storage, or an `emptyDir` at `/var/lib/containers`.
+       - So the `build` job needs at least about 16 GB of disk for buildah's storage on vfs.
        - One `buildah push` to an `oci-archive` on a Windows bind mount failed with "Digest did not match". Pushing to the registry and to an archive in the storage volume both passed, so it was the bind mount.
-     - Not tried yet: a Kubernetes pod.
+     - Not tried yet: the build runner (decision 12).
 7. **The Flux tools and kubectl come from the flux-operator CLI image.** `flux`, `flux-operator`, `flux-schema`, `/catalog` and `kubectl` are copied from that image as static binaries, all pinned by its one digest. They're the same binaries the `render` job runs today, so there's no `flux` symlink and `tests/render.sh` doesn't change. ~~A `flux` symlink to DHI's `flux-cli`~~ (2026-12-14). (User, 2026-12-14.)
    - Brew was looked at and rejected (2026-12-14). Its `flux`, `flux-operator` and `kubernetes-cli` are static, but brew has no `flux-schema` and no catalog, so the CLI image is needed anyway. Brew also installs the latest version, not a pin. Brew's `shellcheck` and `hadolint` need brew's gmp, libffi and libstdc++ and glibc 2.38, so they come from their official images.
 8. **The buildah image's repository owns the versions of its tools.** `release/update-pins.py` drops the `shellcheck` and `flux-operator-cli` groups, and no longer touches the `hadolint` job. It keeps `dhi`, `brew` and the Dockerfile's `HADOLINT_IMAGE`, and gains the buildah image's digest. (User, 2026-12-14.)
 9. **Every job names the image by one variable, `image: $BUILDAH_IMAGE`,** set at the group level the way Gitops sets `$TOFU_CI_IMAGE`. ~~`$CI_CHECKS_IMAGE` and `$BUILDAH_IMAGE`~~ (2026-12-14). (User, 2026-12-15.)
 10. **Use a dhi.io image when one already has the tools; otherwise build your own on whatever base suits the main tool.** The user uses DHI for images that already contain what they need, because those carry fewer vulnerabilities. If DHI has no such image, they make their own. Tools come from their official distributions, the way the packer-builder image installs packer from HashiCorp and govc from GitHub. dhi.io has no buildah image, so the buildah image stays on `quay.io/buildah/stable`. (User, 2026-12-15.)
-11. **The build jobs run buildah rootless, in a namespace at the `baseline` Pod Security level, with no privileged mode.** (User, 2026-12-15: "I'm all for rootless.")
-    - **The pod:** runs as uid 1000, the base's `build` user, and keeps privilege escalation allowed, because `newuidmap` needs it. That's why it's baseline, not restricted. `hostUsers: false` is recommended on 1.33. buildah's storage goes on a real volume at `/home/build/.local/share/containers`: an `emptyDir`, or a generic ephemeral volume from a StorageClass.
+11. **The build jobs run buildah rootless, with no privileged mode.** (User, 2026-12-15: "I'm all for rootless.")
+    - **The job container:** runs as uid 1000, the base's `build` user. buildah's storage goes on a real volume at `/home/build/.local/share/containers`, because overlay can't sit on the container's own overlay root.
     - **The image:** adds `/etc/containers/storage.rootless.conf.d/30-native-overlay.conf` (`mount_program = ""`, `mountopt = "nodev"`). The base's `20-image_build.conf` sets `fuse-overlayfs`, which needs `/dev/fuse`, and `fsync=0`, which the kernel's overlay rejects.
-    - **Jobs:** set `STORAGE_DRIVER: overlay`.
-    - **Seccomp has to allow `unshare(CLONE_NEWUSER)`.** Docker's default profile blocks it. A pod with no seccomp profile runs unconfined, unless the kubelet's `SeccompDefault` is on, and baseline forbids setting `Unconfined` explicitly. So it depends on how VKS configures its kubelets. A test job on the work runner settles it.
+    - **Jobs:** set `STORAGE_DRIVER: overlay`. The kernel's overlay in a user namespace needs Linux 5.13 or later on the build runner; on an older kernel the jobs fall back to `vfs` (14 GB per build instead of 6.1 GB).
+    - **Seccomp has to allow `unshare(CLONE_NEWUSER)`.** Docker's default profile blocks it, so the build runner sets `security_opt = ["seccomp=unconfined"]` (or a profile that allows it). AppArmor (`docker-default` on Ubuntu) or SELinux on that server may also block the mounts. A test job on the build runner settles it.
+    - Superseded: ~~a Kubernetes namespace at the `baseline` Pod Security level, `hostUsers: false`, an `emptyDir` or generic ephemeral volume~~ (2026-12-16, decision 12).
     - Tried 2026-12-15 in Docker, as uid 1000 with no privileges and only `--security-opt seccomp=unconfined`, on this repo's `image/Dockerfile` at 3b9b72d:
       - build in 23 min (1360 s);
       - overlay storage 6.1 GB, against vfs's 14 GB;
       - `devc-selftest` under rootless isolation: 114 checks passed, in 40 s, against 90 s on vfs.
+12. **`build`, `selftest` and `publish` run on a build runner outside Kubernetes, on the Connected Side, with Internet access.** It's the Linux server with a Docker daemon where the user builds images today, registered as a GitLab Runner with the Docker executor, so the jobs run in `$BUILDAH_IMAGE` there too. The check jobs stay on the Kubernetes runner. (User, 2026-12-16.)
+    - The `build` job's downloads (brew, apt, `pip wheel`, Galaxy, GitHub release files, the VS Code server) need no mirrors: only where the Standard Image runs is offline, and `selftest` proves that with `--network none`.
+    - The jobs pick their runner by tag, through variables, so the runners' tag names stay out of this public repo: `tags: [$BUILD_RUNNER_TAG]` on the buildah jobs, `tags: [$CHECKS_RUNNER_TAG]` on the rest.
+    - The runner's `[runners.docker]`: `privileged = false`, `security_opt = ["seccomp=unconfined"]`, and a volume at `/home/build/.local/share/containers` (decision 11). A path-only `volumes` entry is a runner cache volume and outlives the job: it keeps buildah's layer cache between builds, about 6 GB per concurrent job, unless `disable_cache = true`.
+    - The job runs as uid 1000 through `[runners.docker]` `user = "1000"` or the job's `image: { docker: { user: "1000" } }`.
 
 ## Tools the jobs need
 
@@ -87,24 +93,18 @@ In the buildah image (decisions 5–7), checked on 2026-12-15 against `quay.io/b
   - the buildah image built and published to Harbor, and its self-test run;
   - every job pulling `$BUILDAH_IMAGE` from Harbor with no Internet;
   - each job's red case, such as the `render` mount-path change in ci-render-checks 01;
-  - `build` on vfs, with its time and disk use against the pod's ephemeral-storage limit;
+  - the build runner: `build` rootless on overlay (or vfs), with its time and disk use;
   - `selftest` and `publish` through `buildah push`;
   - `update-pins.py` after its groups drop.
 
-- **Building the buildah image.** Its dnf install and the three upstream images it copies from (flux-operator CLI, shellcheck, hadolint) have to be reachable or mirrored where it's built. The work repository's existing builds already fetch from the Internet.
 - **hadolint has to match across two repositories.** The `hadolint` job's version must match the Dockerfile's `HADOLINT_IMAGE`. The job's version now lives in the buildah image, and `HADOLINT_IMAGE` stays here.
 
 - Jobs that fetch at run time fail on the work runner: `checks` and `policy` run `pip install pyyaml` from PyPI, and `shellcheck` runs `apk add git`. Those tools have to be in the job's image already.
-- The Kubernetes executor is unproven. The lab runner is a Docker executor, so these haven't been tried:
-  - the nonroot user writing `rendered/`;
-  - `policy` getting `render`'s artifact;
-  - `buildah` with vfs and chroot in a pod (decision 6). The work repository's buildah image is built for this, but hasn't run this repo's `build` or `selftest`.
+- The Kubernetes executor is unproven for the check jobs. The lab runner is a Docker executor, so these haven't been tried:
+  - writing `rendered/` in the job pod;
+  - `policy` getting `render`'s artifact.
+- The build runner is unproven: rootless buildah with the kernel's overlay under its kernel, seccomp, AppArmor or SELinux (decisions 11 and 12).
 
 - The destination names are picked in the Gitops PR, by Gitops' conventions. Gitops mirrors Flux images as `${HARBOR_PROJECT}/flux/<name>` (`bootstrap/mirror/bootstrap.yaml`, beside `flux-operator-bootstrap`), which would make the render image `flux/flux-operator-cli`.
 - `release/update-pins.py` looks digests up upstream, and `.github/run-gitlab-job.py` pulls upstream. Both need each Harbor reference's upstream source, which lives in Gitops' inventory. Decide how this repo gets it.
-- With no Internet access, the `build` job also fails on what the Dockerfile fetches. These need mirrors, not runner tools. The user decided about images only.
-  - brew installs from `packages/brew.txt`, in the `BREW_IMAGE` stage.
-  - `apt-get install` of `patchelf`, `unzip`, `python3` and `libicu76`.
-  - `pip wheel` from `packages/python.txt`, and `ansible-galaxy collection install`.
-  - Release files from github.com (codex, tflint, pwsh) and the VS Code server from update.code.visualstudio.com.
 - The lab stands in `k8sc-registry` (`registry.local:5000`) for Harbor, with the pinned images copied in by digest. (User, 2026-12-12.)
