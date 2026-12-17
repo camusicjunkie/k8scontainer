@@ -1,6 +1,6 @@
 # 01: Every image the pipeline runs comes from Harbor
 
-**What to build:** the GitLab pipeline pulls no image from the Internet. Today every job's `image:` names a public registry: `quay.io/buildah/stable`, `docker.io/koalaman/shellcheck-alpine`, `docker.io/hadolint/hadolint`, `python:…-slim-bookworm`, `quay.io/skopeo/stable`, and the render job's `ghcr.io/controlplaneio-fluxcd/flux-operator-cli` (ci-render-checks 01). Buildah also pulls the Dockerfiles' bases from upstream: `DHI_BASE` from dhi.io, `BREW_IMAGE` from ghcr.io, and `HADOLINT_IMAGE` from docker.io. Afterwards each of them comes from Harbor, the way the Gitops repository runs its images.
+**What to build:** the GitLab pipeline pulls no image from the Internet. Today every job's `image:` names a public registry: `quay.io/buildah/stable`, `docker.io/koalaman/shellcheck-alpine`, `docker.io/hadolint/hadolint`, `python:…-slim-bookworm`, `quay.io/skopeo/stable`, and the render job's `ghcr.io/controlplaneio-fluxcd/flux-operator-cli` (ci-render-checks 01). Buildah also pulls the Dockerfiles' bases from upstream: `DHI_BASE` from dhi.io, and `BREW_IMAGE` from ghcr.io. (`HADOLINT_IMAGE` goes away: decision 14.) Afterwards each of them comes from Harbor, the way the Gitops repository runs its images.
 
 **Blocked by:** the runner's image (decision 5), the work image repository's buildah image with the check tools added. The Gitops mirror entries are also needed before the job images can switch.
 
@@ -31,7 +31,7 @@
      - Not tried yet: the build runner (decision 12).
 7. **The Flux tools and kubectl come from the flux-operator CLI image.** `flux`, `flux-operator`, `flux-schema`, `/catalog` and `kubectl` are copied from that image as static binaries, all pinned by its one digest. They're the same binaries the `render` job runs today, so there's no `flux` symlink and `tests/render.sh` doesn't change. ~~A `flux` symlink to DHI's `flux-cli`~~ (2026-12-14). (User, 2026-12-14.)
    - Brew was looked at and rejected (2026-12-14). Its `flux`, `flux-operator` and `kubernetes-cli` are static, but brew has no `flux-schema` and no catalog, so the CLI image is needed anyway. Brew also installs the latest version, not a pin. Brew's `shellcheck` and `hadolint` need brew's gmp, libffi and libstdc++ and glibc 2.38, so they come from their official images.
-8. **The buildah image's repository owns the versions of its tools.** `release/update-pins.py` drops the `shellcheck` and `flux-operator-cli` groups, and no longer touches the `hadolint` job. It keeps `dhi`, `brew` and the Dockerfile's `HADOLINT_IMAGE`, and gains the buildah image's digest. (User, 2026-12-14.)
+8. **The buildah image's repository owns the versions of its tools.** `release/update-pins.py` drops the `shellcheck` and `flux-operator-cli` groups, and no longer touches the `hadolint` job. It keeps `dhi`, `brew` and the Dockerfile's ~~`HADOLINT_IMAGE`~~ hadolint pin (now a release download, decision 14), and gains the buildah image's digest. (User, 2026-12-14.)
 9. **Every job names the image by one variable, `image: $BUILDAH_IMAGE`,** set at the group level the way Gitops sets `$TOFU_CI_IMAGE`. ~~`$CI_CHECKS_IMAGE` and `$BUILDAH_IMAGE`~~ (2026-12-14). (User, 2026-12-15.)
 10. **Use a dhi.io image when one already has the tools; otherwise build your own on whatever base suits the main tool.** The user uses DHI for images that already contain what they need, because those carry fewer vulnerabilities. If DHI has no such image, they make their own. Tools come from their official distributions, the way the packer-builder image installs packer from HashiCorp and govc from GitHub. dhi.io has no buildah image, so the buildah image stays on `quay.io/buildah/stable`. (User, 2026-12-15.)
 11. **The build jobs run buildah rootless, with no privileged mode.** (User, 2026-12-15: "I'm all for rootless.")
@@ -55,6 +55,12 @@
     - The robot account needs push on `candidate` and on the release project.
     - `candidate` gets a tag retention policy that keeps images pushed in the last 7 days; Harbor's scheduled garbage collection frees the space. Each candidate is about 1.9 GB compressed.
     - Leave scan-on-push off on `candidate`, or every pipeline's candidate is scanned. No tag immutability rule there; each candidate tag is unique anyway.
+14. **hadolint has two copies with two jobs, and they don't have to match.** (User, 2026-12-17.)
+    - **The Standard Image keeps hadolint,** for the people who use it: the `exiasr.hadolint` VS Code extension needs the binary, and the self-test checks it. It comes from hadolint's GitHub release (`hadolint-linux-x86_64`, a static binary) in the Dockerfile's `downloads` stage, pinned by `HADOLINT_VERSION` and `HADOLINT_SHA256` like Codex, tflint and pwsh. hadolint publishes `checksums.sha256` with each release. `HADOLINT_IMAGE` and its `FROM` stage go away, so there's one less image to mirror into Harbor. Brew's build stays out: it needs brew's libraries (decision 7).
+    - **The `hadolint` job runs the buildah image's hadolint** (decision 6). That copy is the CI gate; the Standard Image's copy lints while people edit. The work repository's buildah Dockerfile may fetch it the same way, from the GitHub release.
+    - **The job checks a minimum version, not an exact match.** `tests/lint.sh hadolint` fails, naming both versions, when `hadolint --version` is older than the floor. The floor is the oldest release that accepts the Dockerfile's `ADD --checksum`; until that release is found, it's 2.15.1, the version proved to work. `tests/ci.py` drops its "the hadolint job uses the image `HADOLINT_IMAGE` pins" check.
+    - Nothing has to read the work repository, so the cross-repository match problem goes away instead of being guarded.
+    - `release/update-pins.py`'s `hadolint` group moves from an image tag to a release download, read from the `ADD --checksum` line like the other downloads (update-pins 02).
 
 ## Tools the jobs need
 
@@ -64,7 +70,7 @@ Every tool the pipeline runs, by job. All of them are in the one buildah image (
 |---|---|---|
 | `checks` | `bash`, `python3` 3.12, PyYAML 6.0.2, `sed`, `grep`, `awk`, `sort`, `mktemp` | `tests/all.sh --files`: `tests/ci.py`, `tests/repo.py`, `tests/update-pins.py`, `docs/check.sh` |
 | `shellcheck` | `shellcheck` 0.10.0, `git`, `sh`, `head`, `tr`, `grep`, `xargs`, `sort`, `wc`, `cp`, `mktemp` | `tests/lint-scripts.sh`, `tests/lint.sh shellcheck` |
-| `hadolint` | `hadolint` 2.15.1 (must match the Dockerfile's `HADOLINT_IMAGE`), `sh`, `sed`, `grep` | `tests/lint.sh hadolint` |
+| `hadolint` | `hadolint` 2.15.1 or later (at least the floor in `tests/lint.sh`, decision 14), `sh`, `sed`, `grep` | `tests/lint.sh hadolint` |
 | `render` | `kubectl` (only `kubectl kustomize`), `flux` 2.10.2 (only `flux envsubst`), `flux-operator` 0.65.0 (only `build resourceset`), `flux-schema` with its schema files at `/catalog/latest`, `sh`, `awk`, `base64` (`-w0`), `grep`, `cat`, `basename`, `dirname` | `tests/render.sh` |
 | `policy` | `bash`, `python3` 3.12, PyYAML 6.0.2, `grep` | `tests/policy.sh` |
 | `build` | `buildah` 1.46.1, vfs and chroot (decision 6) | `buildah build`, `buildah push` |
@@ -103,7 +109,7 @@ In the buildah image (decisions 5–7), checked on 2026-12-15 against `quay.io/b
   - `selftest` and `publish` through `buildah push`;
   - `update-pins.py` after its groups drop.
 
-- **hadolint has to match across two repositories.** The `hadolint` job's version must match the Dockerfile's `HADOLINT_IMAGE`. The job's version now lives in the buildah image, and `HADOLINT_IMAGE` stays here.
+- ~~**hadolint has to match across two repositories.**~~ Settled by decision 14: a minimum version, not a match. Still to find: the oldest hadolint release that accepts `ADD --checksum`, to set the floor.
 
 - Jobs that fetch at run time fail on the work runner: `checks` and `policy` run `pip install pyyaml` from PyPI, and `shellcheck` runs `apk add git`. Those tools have to be in the job's image already.
 - The Kubernetes executor is unproven for the check jobs. The lab runner is a Docker executor, so these haven't been tried:
