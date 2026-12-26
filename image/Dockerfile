@@ -327,8 +327,9 @@ ENV SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt \
     REQUESTS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt \
     NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt
 
-# The non-root sshd (devc-sshd): the Roster's key list is mounted at
-# /etc/devc/authorized_keys and the host key lives on the admin's volume.
+# The non-root sshd (devc-sshd): the Roster's key list is mounted over
+# /etc/devc as authorized_keys, hiding anything the image puts there, and the
+# host key lives on the admin's volume.
 RUN install -d /etc/devc \
     && install -d -o dev -g dev -m 0700 /var/lib/devc/hostkeys
 EXPOSE 2222

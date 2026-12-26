@@ -13,6 +13,8 @@
 #                                 place of the Roster's (and SITE_ENV as its
 #                                 site.env); returns once its readiness probe
 #                                 passes, and fails with its log otherwise
+#   pod_set_keys KEYFILE          replace the running Pod's key list, as the kubelet
+#                                 does when the ConfigMap changes
 #   pod_restart                   a new container on the same State Directory
 #   pod_exec CMD...               run CMD in the Pod as the admin, stdin passed
 #   pod_ssh KEY CMD...            run CMD over ssh in the Pod, logging in with
@@ -31,7 +33,7 @@ pod_vol=devc-pod-$$
 pod_image=${pod_image:-devc-standard:test}
 pod_rendered=$pod_dir/rendered   # render's OUT; a caller that renders there first is reused
 pod_cid='' pod_port='' pod_user='' pod_fsgroup='' pod_login=''
-pod_args=() pod_subpaths=() pod_ready=()
+pod_args=() pod_subpaths=() pod_dirs=() pod_ready=()
 export MSYS_NO_PATHCONV=1
 
 pod_native() { if command -v cygpath >/dev/null; then cygpath -w "$1"; else echo "$1"; fi; }
@@ -52,7 +54,8 @@ render() {
 }
 
 # pod_settings: the rendered Pod as lines of `what value...`, and the files its
-# ConfigMap mounts project written to $pod_dir/files under their keys.
+# ConfigMap mounts project written to $pod_dir/files under their keys, or to
+# $pod_dir/files/VOLUME for a ConfigMap mounted as a whole directory.
 pod_settings() {
     "$pod_py" -I - "$(pod_native "$pod_rendered/one.yaml")" "$(pod_native "$pod_dir/files")" <<'PY'
 import base64, pathlib, sys, yaml
@@ -79,22 +82,44 @@ for m in c["volumeMounts"]:
         print("subpath", m["subPath"], m["mountPath"])
         continue
     cm = maps[volumes[m["name"]]["configMap"]["name"]]
-    key = m["subPath"]
-    if key in cm.get("binaryData", {}):
-        (files / key).write_bytes(base64.b64decode(cm["binaryData"][key]))
+    content = {k: v.encode() for k, v in cm.get("data", {}).items()}
+    content.update({k: base64.b64decode(v) for k, v in cm.get("binaryData", {}).items()})
+    if "subPath" in m:
+        key = m["subPath"]
+        (files / key).write_bytes(content[key])
+        print("file", key, m["mountPath"])
     else:
-        (files / key).write_text(cm.get("data", {})[key], newline="")
-    print("file", key, m["mountPath"])
+        (files / m["name"]).mkdir(exist_ok=True)
+        for key, value in content.items():
+            (files / m["name"] / key).write_bytes(value)
+        print("dir", m["name"], m["mountPath"])
 PY
 }
 
+# pod_project VOLUME: put $pod_dir/files/VOLUME into its Docker volume the way the
+# kubelet projects a ConfigMap directory: each key a symlink through ..data,
+# which is swapped in one step so a running Pod sees the new content.
+pod_project() {
+    tar -C "$pod_dir/files/$1" -cf - . | docker run --rm -i --network none --user 0 \
+        -v "$pod_vol-$1:/cm" --entrypoint bash "$pod_image" -ec '
+            cd /cm; old=$(readlink ..data || true); new=$(mktemp -d ./..XXXXXX)
+            tar -C "$new" --no-same-owner -xf -; chmod -R u=rwX,go=rX "$new"
+            ln -s "$new" ..data_tmp; mv -T ..data_tmp ..data
+            for f in "$new"/*; do ln -sfn "..data/${f##*/}" "${f##*/}"; done
+            if [[ -n $old ]]; then rm -rf "$old"; fi'
+}
+
+pod_set_keys() { # pod_set_keys KEYFILE
+    cp "$1" "$pod_dir/files/authorized-keys/authorized_keys" && pod_project authorized-keys
+}
+
 pod_start() { # pod_start KEYFILE [SITE_ENV]
-    local what a b
+    local what a b dir
     if [[ ! -s $pod_rendered/one.yaml ]]; then
         render "$pod_rendered" || return 1
     fi
     mkdir -p "$pod_dir/files"
-    pod_args=() pod_subpaths=() pod_ready=()
+    pod_args=() pod_subpaths=() pod_dirs=() pod_ready=()
     while read -r what a b; do
         case $what in
             user) pod_user=$a ;;
@@ -105,12 +130,17 @@ pod_start() { # pod_start KEYFILE [SITE_ENV]
             subpath) pod_subpaths+=("$a")
                      pod_args+=(--mount "type=volume,src=$pod_vol,dst=$b,volume-subpath=$a") ;;
             file) pod_args+=(-v "$(pod_native "$pod_dir/files/$a"):$b:ro") ;;
+            dir) pod_dirs+=("$a"); pod_args+=(-v "$pod_vol-$a:$b:ro") ;;
         esac
     done < <(pod_settings | tr -d '\r')
     [[ -n $pod_user && -n $pod_port && ${#pod_ready[@]} -gt 0 && ${#pod_subpaths[@]} -gt 0 ]] \
         || { echo "pod.sh: the rendered StatefulSet could not be read" >&2; return 1; }
-    [[ -e $pod_dir/files/authorized_keys ]] || { echo "pod.sh: the rendered Pod mounts no authorized_keys" >&2; return 1; }
-    cp "$1" "$pod_dir/files/authorized_keys" || return 1
+    [[ -e $pod_dir/files/authorized-keys/authorized_keys ]] \
+        || { echo "pod.sh: the rendered Pod mounts no directory with authorized_keys" >&2; return 1; }
+    pod_set_keys "$1" || return 1
+    for dir in "${pod_dirs[@]}"; do
+        [[ $dir == authorized-keys ]] || pod_project "$dir" || return 1
+    done
     if [[ -n ${2:-} ]]; then
         [[ -e $pod_dir/files/site.env ]] || { echo "pod.sh: the rendered Pod mounts no site.env" >&2; return 1; }
         cp "$2" "$pod_dir/files/site.env" || return 1
@@ -151,6 +181,6 @@ pod_ssh() { # pod_ssh KEY CMD...
 
 pod_cleanup() {
     [[ -n $pod_cid ]] && docker rm -f "$pod_cid" >/dev/null 2>&1
-    docker volume rm -f "$pod_vol" >/dev/null 2>&1
+    docker volume rm -f "$pod_vol" "${pod_dirs[@]/#/$pod_vol-}" >/dev/null 2>&1
     rm -rf "$pod_dir"
 }

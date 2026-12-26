@@ -1,10 +1,15 @@
 # 01: A Roster key change reaches a running Pod without a restart
 
-**What to build:** mount the `authorized-keys` and `site-config` ConfigMaps as whole directories instead of single `subPath` files. kubelet refreshes a directory mount in a running Pod; a `subPath` mount never updates. Today, removing an admin's key from the Roster doesn't lock them out until their Pod restarts, because `/etc/devc/authorized_keys` is a `subPath` file. sshd reads `AuthorizedKeysFile` at every login, so a directory mount makes the revocation take effect as soon as kubelet syncs (about a minute).
+**What to build:** mount the `authorized-keys` ConfigMap as a whole directory instead of a single `subPath` file. (Site Config was in the original idea and is left out; see Comments.) kubelet refreshes a directory mount in a running Pod; a `subPath` mount never updates. Today, removing an admin's key from the Roster doesn't lock them out until their Pod restarts, because `/etc/devc/authorized_keys` is a `subPath` file. sshd reads `AuthorizedKeysFile` at every login, so a directory mount makes the revocation take effect as soon as kubelet syncs (about a minute).
 
 **Blocked by:** None (can start immediately)
 
-**Status:** needs-triage
+**Status:** resolved
+
+- [x] The key list is mounted read-only as a directory with no `subPath`; `tests/cluster_policy.py` checks it on every rendered Roster
+- [x] In a running Pod, a replaced key logs in and the old one is refused, without a restart (`tests/cluster.sh`)
+- [x] The admin guide says how to replace a key and how to cut someone off immediately
+- [ ] The kubelet and Flux deliver the change to a running Pod on a real cluster **[unverified]** (e2e section 3: a key change needs no restart; `tests/cluster-live.sh` has the same case)
 
 ## Background
 
@@ -18,10 +23,21 @@ An agent drafted this during in-cluster-devcontainer 13 and never merged it. The
 
 The patch also has an unrelated idea that isn't on main: `devc-sshd` passes the image's `ENV` to each session with `SetEnv` from `/usr/local/lib/devc/session.env`. Triage it separately if it's still wanted.
 
-## Open
+## Open questions, answered under Comments
 
 - Site CAs still need a Pod restart to reach the trust store, because `devc-ca-refresh` runs at start. Is it enough that only keys update live?
 - `tests/cluster_policy.py`, `tests/pod.sh` and the Pod Runner read the mounts from the rendered StatefulSet. They expect `subPath` files for Site Config.
 - Is a minute of kubelet sync delay acceptable for a revocation, or does revocation also need to delete the Pod?
 
 ## Comments
+
+**Built (2026-12-26):**
+
+- **Decision (user): the key list only.** Site CAs still wait for a Pod restart, because `devc-ca-refresh` runs only at start; its symlink check and the Site Config mounts are unchanged.
+- **Decision (user): about a minute of kubelet delay is acceptable.** Open sessions are not ended. The admin guide says to delete the Pod, after Flux has applied the change, when someone must be cut off immediately.
+- **Decision: mounted over `/etc/devc`, not the draft's `/etc/devc/keys`.** The key list stays at `/etc/devc/authorized_keys`, so `devc-sshd` is unchanged and any Release works with the new manifest, including a rollback. The mount hides whatever the image puts in `/etc/devc`, which is nothing today.
+- Existing Pods need one restart to get the new mount (`OnDelete`).
+- Reloader was considered and rejected: `OnDelete` ignores its template change, and `RollingUpdate` would take restarts out of the admin's hands.
+- `tests/pod.sh` gains whole-directory ConfigMap mounts, projected through a `..data` symlink as the kubelet does, and `pod_set_keys` to change the key list under a running Pod.
+- Seen red: with the old `subPath` mount, the new check in `tests/cluster_policy.py` fails for every admin.
+- **Not proven here:** no `dhi.io` login and no `ghcr.io` blobs in this environment, so `tests/cluster.sh` ran against a stand-in image (Ubuntu's sshd with this repo's `image/rootfs`), rendered with flux-operator 0.65.0 and kubectl but a substitute for `flux envsubst` and no schema validation. `tests/image.sh`, `tests/secrets-klogin.sh` and `tests/cluster-live.sh` were not run.
