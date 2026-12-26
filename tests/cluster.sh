@@ -58,6 +58,20 @@ else bad "an RSA smartcard-style key logs in and opens a shell"; fi
 pod_exec sh -c 'ssh-keygen -q -t rsa -b 2048 -N "" -f /tmp/other && ssh -i /tmp/other -p "$1" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null "$(id -un)@127.0.0.1" true' _ "$pod_port" >/dev/null 2>&1 \
     && bad "a key not on the list is refused" || ok "a key not on the list is refused"
 
+# The Roster's key changes under a running Pod: no restart, so the container is
+# the same one, and the old key stops working.
+docker run --rm --network none --entrypoint sh "$image" -c \
+    'd=$(mktemp -d) && ssh-keygen -q -t rsa -b 2048 -N "" -C new-smartcard -f "$d/id_new" && tar -C "$d" -cf - id_new id_new.pub' \
+    | tar -C "$work/ssh" -xf -
+running=$pod_cid
+pod_set_keys "$work/ssh/id_new.pub"
+if [[ $(pod_ssh "$work/ssh/id_new" 'echo hello' 2>/dev/null) == hello && $pod_cid == "$running" ]]; then
+    ok "a new key in the Roster logs in without a Pod restart"
+else bad "a new key in the Roster logs in without a Pod restart"; fi
+if [[ $(pod_ssh "$work/ssh/id_rsa" true 2>&1) == *"Permission denied"* ]]; then
+    ok "the key it replaced is refused without a Pod restart"
+else bad "the key it replaced is refused without a Pod restart"; fi
+
 pod_exec bash -c 'echo kept >~/workspace/note; echo tool >~/.local/tool; echo off >~/stray'
 before=$(hostkey)
 if pod_restart; then ok "the Pod passes its readiness probe again after a restart"

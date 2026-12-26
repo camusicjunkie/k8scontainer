@@ -46,6 +46,7 @@ Record the date, the Release version, who ran it, the result of every step and a
 - [ ] **[unverified]** Remote-SSH: Connect to Host `devcontainer` through the Gateway signs in with A's smartcard (PIN prompt as expected), opens a shell as `dev`, and the log shows no download of a server (the baked-in server is used) and no "select platform" prompt.
 - [ ] A's key logs in only to A's port: connecting A's card to B's port is refused.
 - [ ] A password login attempt is refused.
+- [ ] **[unverified]** A key change needs no restart: with a session open in B's Pod, replace B's `publicKey` in the Roster with another card's and merge. Within a few minutes of Flux applying it, the new card signs in and B's old card is refused, `kubectl -n devcontainer get pod devc-<name>-0` shows the same Pod with no restart, and the open session still works. Then delete the Pod: the session ends, and only the new card gets back in. Restore B's key afterwards.
 - [ ] The Workstation needed no Kubernetes API access to do any of this.
 - [ ] **[unverified]** The gateway's TCP path holds a long-lived session (check its idle timeout): leave the session idle for 10 minutes, then use it again, and run a port-forward (`ssh -L`) through it. Record any dropped connection.
 - [ ] The Extensions view in the remote window lists the baked-in extensions, and `devc-selftest` passes in the Pod.

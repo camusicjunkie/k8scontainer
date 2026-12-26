@@ -7,7 +7,8 @@
 #
 # Checks, in order: the admin's Pod runs under Pod Security restricted and
 # answers SSH with the Roster's key, directly and through the Istio gateway on
-# the admin's Roster port; a restart keeps the State Directory and
+# the admin's Roster port; a new key in the Roster replaces the old one in the
+# running Pod; a restart keeps the State Directory and
 # host key and nothing else; a new Release tag reaches the StatefulSet through
 # the image automation but the Pod only on restart (OnDelete); removing the
 # admin from the Roster removes the Pod and keeps the volume, and adding them
@@ -82,7 +83,7 @@ pod_ssh() {
     fi
     k -n $ns port-forward "svc/$svc" "$port:$target" >/dev/null 2>&1 & pf=$!
     for _ in $(seq 20); do (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null && break; sleep 0.5; done
-    out=$(ssh -i "$state/id_rsa" -p "$port" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=no \
+    out=$(ssh -i "${SSH_KEY:-$state/id_rsa}" -p "$port" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=no \
         -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR dev@127.0.0.1 "$@"); rc=$?
     kill $pf 2>/dev/null; wait $pf 2>/dev/null
     printf '%s' "$out"; return $rc
@@ -101,6 +102,20 @@ listener() { k -n $ns get gateway devcontainer -o jsonpath='{.status.listeners[?
 check "Istio accepts the Gateway's ssh-admin listener with its TCPRoute attached" "until_true 180 '[[ \$(listener) == 1 ]]'"
 check "the gateway Pod runs under Pod Security restricted" "k -n $ns rollout status deploy/devcontainer-istio --timeout 180s >/dev/null"
 check "the Roster's key opens a shell through the gateway, on the admin's port" "[[ \$(SSH_VIA=gateway pod_ssh 'echo hello') == hello ]]"
+
+echo "== a new key in the Roster"
+patches=$(k -n flux-system get kustomization devcontainer -o jsonpath='{.spec.patches}')
+keydir=$(mktemp -d); trap 'rm -rf "$keydir"' EXIT
+ssh-keygen -q -t rsa -b 2048 -N '' -C new-smartcard -f "$keydir/id_rsa"
+pod_uid() { k -n $ns get pod devc-admin-0 -o jsonpath='{.metadata.uid}'; }
+uid=$(pod_uid)
+k -n flux-system patch kustomization devcontainer --type json \
+    -p '[{"op":"add","path":"/spec/patches/-","value":{"target":{"kind":"ResourceSetInputProvider","name":"roster"},"patch":"- {op: replace, path: /spec/defaultValues/admins/0/publicKey, value: \"'"$(cat "$keydir/id_rsa.pub")"'\"}"}}]' >/dev/null
+check "the new key opens a shell once the kubelet syncs" "until_true 300 '[[ \$(SSH_KEY=$keydir/id_rsa pod_ssh \"echo hello\" 2>/dev/null) == hello ]]'"
+check "the key it replaced is refused" "[[ \$(pod_ssh true 2>&1) == *'Permission denied'* ]]"
+check "in the same Pod, not restarted" "[[ -n '$uid' && \$(pod_uid) == '$uid' ]]"
+k -n flux-system patch kustomization devcontainer --type merge -p "{\"spec\":{\"patches\":$patches}}" >/dev/null
+check "putting the Roster's key back lets it in again" "until_true 300 '[[ \$(pod_ssh \"echo hello\" 2>/dev/null) == hello ]]'"
 
 echo "== restart"
 pod_ssh 'echo kept >~/workspace/note; echo off >~/stray' >/dev/null

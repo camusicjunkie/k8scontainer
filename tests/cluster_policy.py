@@ -177,12 +177,13 @@ for a in roster:
     check(f"[{n}] requests and limits are the defaults with the Roster's overrides applied", c.get("resources") == want)
 
     # Key list: this admin's own ConfigMap, holding exactly the Roster's key
-    km = [m for m in c["volumeMounts"] if m["mountPath"] == "/etc/devc/authorized_keys"]
-    check(f"[{n}] the key list is mounted read-only as the single file /etc/devc/authorized_keys",
-          len(km) == 1 and km[0].get("readOnly") is True and bool(km[0].get("subPath")))
+    km = [m for m in c["volumeMounts"] if m["mountPath"].startswith("/etc/devc/") or m["mountPath"] == "/etc/devc"]
+    check(f"[{n}] the key list is mounted read-only as the whole directory /etc/devc (no subPath, which the kubelet never updates in a running Pod)",
+          len(km) == 1 and km[0]["mountPath"] == "/etc/devc" and km[0].get("readOnly") is True
+          and not km[0].get("subPath") and not km[0].get("subPathExpr"))
     kname = vols.get(km[0]["name"], {}).get("configMap", {}).get("name") if km else None
     kcm = named("ConfigMap", kname) if kname else None
-    keys = [l for l in (kcm or {}).get("data", {}).get(km[0]["subPath"] if km else "", "").splitlines() if l.strip() and not l.startswith("#")]
+    keys = [l for l in (kcm or {}).get("data", {}).get("authorized_keys", "").splitlines() if l.strip() and not l.startswith("#")]
     check(f"[{n}] the key list is exactly the Roster's public key and no private key",
           keys == [a["publicKey"].strip()] and "PRIVATE KEY" not in str(kcm))
 
