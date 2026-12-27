@@ -36,7 +36,7 @@ name=${KIND_CLUSTER:-devc}
 network=${DOCKER_NETWORK:-gitlab-local_default}
 registry=${REGISTRY:-registry.local:5000}
 harbor_project=${HARBOR_PROJECT:-harbor}
-gitops=${GITOPS_DIR:-$here/../../../Gitops}
+gitops=${GITOPS_DIR:-$here/../../../../Gitops}
 state=${STATE_DIR:-$HOME/.cache/devc-kind}
 ctx=kind-$name
 
