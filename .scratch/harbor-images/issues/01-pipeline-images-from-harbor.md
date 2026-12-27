@@ -1,12 +1,30 @@
 # 01: Every image the pipeline runs comes from Harbor
 
-**What to build:** the GitLab pipeline pulls no image from the Internet. Today every job's `image:` names a public registry: `quay.io/buildah/stable`, `docker.io/koalaman/shellcheck-alpine`, `docker.io/hadolint/hadolint`, `python:…-slim-bookworm`, `quay.io/skopeo/stable`, and the render job's `ghcr.io/controlplaneio-fluxcd/flux-operator-cli` (ci-render-checks 01). Buildah also pulls the Dockerfiles' bases from upstream: `DHI_BASE` from dhi.io, and `BREW_IMAGE` from ghcr.io. (`HADOLINT_IMAGE` goes away: decision 14.) Afterwards each of them comes from Harbor, the way the Gitops repository runs its images.
+**What to build:** this repository's side of running the pipeline at work, where every image comes from Harbor. Only this repository's files change:
 
-**Blocked by:** the runner's image (decision 5), the work image repository's buildah image with the check tools added. The Gitops mirror entries are also needed before the job images can switch.
+- **`.gitlab-ci.yml`:** every job runs `image: $BUILDAH_IMAGE` (decision 9) and picks its runner by `tags: [$BUILD_RUNNER_TAG]` or `[$CHECKS_RUNNER_TAG]` (decision 12). No job installs anything at run time: `checks` and `policy` drop `pip install pyyaml`, and `shellcheck` drops `apk add git`. `build`, `selftest` and `publish` log in to Harbor and use the `candidate` project (decision 13); `publish` uses `buildah push`, not `skopeo copy`. The rootless settings the jobs carry: `STORAGE_DRIVER` (decision 11).
+- **`image/Dockerfile`:** `DHI_BASE` and `BREW_IMAGE` come from Harbor (decision 2). hadolint comes from its GitHub release in the `downloads` stage, and `HADOLINT_IMAGE` goes away (decision 14).
+- **`release/update-pins.py`:** drops the `shellcheck` and `flux-operator-cli` groups and the `hadolint` job; its `hadolint` group moves to a release download; it gains the `$BUILDAH_IMAGE` digest, if this repository pins it (decision 8).
+- **`tests/ci.py`:** checks the new job shape and drops the check that the `hadolint` job uses `HADOLINT_IMAGE`'s image.
+- **The devcontainer swaps `terraform` for brew's `opentofu`,** so admins run what CI runs (`camusicjunkie/container-images#1`, item 6).
+- **Docs:** the release-owner guide and README describe the new jobs; `docs/e2e-checklist.md` gains the validation section (Open, below).
+
+**Not here** (narrowed 2026-12-27; the user: "There is a lot of work that is overlapping now"):
+
+| What | Owner |
+|---|---|
+| `$BUILDAH_IMAGE`'s contents: its base, its tools and their versions, the rootless storage drop-in (decisions 5–8, 10, 11's image part) | `camusicjunkie/container-images#1`, which took these decisions over on 2026-12-18 and extends them to Gitops (tofu, curl) |
+| The build runner: the Photon server, its `config.toml`, the Photon facts (decision 12, 11's runner part) | outside this repository; the user is to name its home (container-images is the candidate) |
+| The Harbor mirror entries and their destination names (decisions 1, 3) | Gitops, `bootstrap/mirror/`, in a Gitops PR |
+| The Harbor `candidate` project, its retention and the robot account (decision 13) | Harbor setup; every repository's build uses it |
+
+**Blocked by:** `$BUILDAH_IMAGE` shipping with the check tools (`container-images#1`), and the Gitops mirror entries for `DHI_BASE` and `BREW_IMAGE`.
 
 **Status:** needs-triage
 
 ## Decisions so far
+
+The history of how this was settled. Each owner is in the table above; where a decision now belongs elsewhere, that tracker is the current record.
 
 1. **Follow the Gitops repository's conventions.** This project is going to live in the Gitops project. Images are written as `$HARBOR_HOST/$HARBOR_PROJECT/<destination>:<tag>@<digest>`, as Gitops writes `${HARBOR_REGISTRY}/${HARBOR_PROJECT}/…`, with the GitLab Harbor integration's variable names. (User, 2026-12-11/12.)
 2. **Base images come from Harbor too,** not only job images. (User, 2026-12-11.)
@@ -64,7 +82,7 @@
 
 ## Tools the jobs need
 
-Every tool the pipeline runs, by job. All of them are in the one buildah image (decision 5). "Where each tool comes from" below says where each comes from.
+What this repository's jobs need from `$BUILDAH_IMAGE`, by job: the contract with `container-images#1`.
 
 | Job | Tools (pinned version) | Used for |
 |---|---|---|
@@ -83,40 +101,18 @@ Every tool the pipeline runs, by job. All of them are in the one buildah image (
 
 ### Where each tool comes from
 
-In the buildah image (decisions 5–7), checked on 2026-12-15 against `quay.io/buildah/stable:v1.46.1@sha256:ed2d2618…` (Fedora 45).
-
-| Tool | Pipeline pin | Source |
-|---|---|---|
-| `bash`, `sh`, `sed`, `grep`, `awk`, `base64`, `sort`, `mktemp`, `head`, `tr`, `xargs`, `wc`, `cp`, `cat`, `basename`, `dirname` | — | the base |
-| `python3` | 3.12 | the base, Fedora's 3.15.2. `tests/all.sh --files` and `tests/policy.sh` pass on it |
-| PyYAML | 6.0.2 | Fedora `python3-pyyaml` 6.0.3, dnf |
-| `git` | — | the base |
-| `buildah` | 1.46.1 | the base |
-| `flux` 2.10.2, `flux-operator` 0.65.0, `flux-schema` + `/catalog`, `kubectl` 1.37.4 | from the CLI image | copied from `flux-operator-cli` v0.65.0, static |
-| `shellcheck` | 0.10.0 | copied from `koalaman/shellcheck-alpine:v0.10.0`, static. Fedora has 0.11.0 |
-| `hadolint` | 2.15.1 | copied from `hadolint/hadolint:v2.15.1-debian`, static |
-
-- dhi.io was checked on 2026-12-15 against its public catalog (`github.com/docker-hardened-images/catalog`, 863 images). It has `shellcheck`, `python`, `kubectl`, `flux-cli` and `git` images, and `kaniko`, `buildkit` and `crane`. It has no `buildah`, `skopeo`, `hadolint` or flux-operator CLI image.
-- An earlier table checked what the DHI base `dhi.io/debian-base:trixie-dev` offers through apt (2026-12-12/13). It's superseded by decision 10, and it's in git history.
+Owned by `container-images#1` now (decision 8). The table as checked on 2026-12-15 against `quay.io/buildah/stable:v1.46.1` is in git history.
 
 ## Open
 
-- **A validation checklist, when the work is done.** The user asked for one (2026-12-15). It goes into `docs/e2e-checklist.md` as a new section after 11, "The pipeline's linter jobs", and covers what only the work runner can prove:
-  - the buildah image built and published to Harbor, and its self-test run;
+- **A validation checklist, when the work is done.** The user asked for one (2026-12-15). It goes into `docs/e2e-checklist.md` as a new section after 11, "The pipeline's linter jobs", and covers what only the work runners can prove for this repository:
   - every job pulling `$BUILDAH_IMAGE` from Harbor with no Internet;
   - each job's red case, such as the `render` mount-path change in ci-render-checks 01;
-  - the build runner: `build` rootless on overlay (or vfs), with its time and disk use;
-  - `selftest` and `publish` through `buildah push`;
+  - `build` on the build runner, rootless, with its time and disk use;
+  - `selftest` and `publish` through the `candidate` project and `buildah push`;
   - `update-pins.py` after its groups drop.
-
-- ~~**hadolint has to match across two repositories.**~~ Settled by decision 14: the copies don't have to match. Whether the job checks a version is open in the work image repository's tracker.
-
-- Jobs that fetch at run time fail on the work runner: `checks` and `policy` run `pip install pyyaml` from PyPI, and `shellcheck` runs `apk add git`. Those tools have to be in the job's image already.
 - The Kubernetes executor is unproven for the check jobs. The lab runner is a Docker executor, so these haven't been tried:
   - writing `rendered/` in the job pod;
   - `policy` getting `render`'s artifact.
-- The build runner is unproven: rootless buildah with the kernel's overlay under its kernel, seccomp, AppArmor or SELinux (decisions 11 and 12).
-
-- The destination names are picked in the Gitops PR, by Gitops' conventions. Gitops mirrors Flux images as `${HARBOR_PROJECT}/flux/<name>` (`bootstrap/mirror/bootstrap.yaml`, beside `flux-operator-bootstrap`), which would make the render image `flux/flux-operator-cli`.
 - `release/update-pins.py` looks digests up upstream, and `.github/run-gitlab-job.py` pulls upstream. Both need each Harbor reference's upstream source, which lives in Gitops' inventory. Decide how this repo gets it.
 - The lab stands in `k8sc-registry` (`registry.local:5000`) for Harbor, with the pinned images copied in by digest. (User, 2026-12-12.)
