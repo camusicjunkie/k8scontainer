@@ -58,3 +58,10 @@ The patch also has an unrelated idea that isn't on main: `devc-sshd` passes the 
 - **`tests/cluster.sh` passed** with the render job's own image, schema validation included.
 - **Still not proven:** the real Standard Image, because there was no `dhi.io` login. Every run used the Ubuntu stand-in, so `tests/image.sh` and `tests/secrets-klogin.sh` haven't run on this change. The registry and Git server were throwaway containers (`registry:2`, Gitea), not Harbor and GitLab. The real Management Cluster is e2e section 3.
 - **`tests/kind/up.sh` was run from an edited copy,** because of that sandbox and not the script: its images were mirrored beforehand, and kind needed `failCgroupV1: false` for the kubelet (cgroup v1) and `restrict_oom_score_adj = true` for containerd (no `CAP_SYS_RESOURCE`).
+
+**Run on a Workstation (2026-12-27),** on `main` at 4e2ff65, with the real `dhi.io` base. This settles the "Still not proven: the real Standard Image" note above.
+
+- **`tests/all.sh` passed** every seam it ran: `tests/image.sh`, `tests/release.sh`, `tests/cluster.sh`, `tests/secrets-klogin.sh` and the 24 Workstation Pester tests. It skipped shellcheck and hadolint (not installed there), which the pipeline runs.
+- **`tests/cluster-live.sh` passed all 26 checks** on the local kind lab, with the real Standard Image from `tests/kind/up.sh`'s registry. The first run failed the two key checks, because its Pod was left over from before #25 and kept the `subPath` mount (`OnDelete`). After that Pod was recreated, every check passed. By hand, the ConfigMap had the new key about 20 s after the patch, and the running Pod's `/etc/devc/authorized_keys` about 60 s after that.
+- Since 4e2ff65, `main` has changed only docs, the tracker, `docs/check.sh` and `tests/kind/up.sh` (the Gitops path), so these runs still stand.
+- Left: the real Management Cluster (e2e section 3), and one restart of each existing Pod after the Release (now in `docs/admin-guide.md`).
