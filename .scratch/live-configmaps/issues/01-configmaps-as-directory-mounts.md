@@ -9,7 +9,7 @@
 - [x] The key list is mounted read-only as a directory with no `subPath`; `tests/cluster_policy.py` checks it on every rendered Roster
 - [x] In a running Pod, a replaced key logs in and the old one is refused, without a restart (`tests/cluster.sh`)
 - [x] The admin guide says how to replace a key and how to cut someone off immediately
-- [ ] The kubelet and Flux deliver the change to a running Pod on a real cluster **[unverified]** (e2e section 3: a key change needs no restart; `tests/cluster-live.sh` has the same case)
+- [ ] The kubelet and Flux deliver the change to a running Pod on the real Management Cluster **[unverified]** (e2e section 3: a key change needs no restart). Proven on kind; see Comments
 
 ## Background
 
@@ -41,3 +41,20 @@ The patch also has an unrelated idea that isn't on main: `devc-sshd` passes the 
 - `tests/pod.sh` gains whole-directory ConfigMap mounts, projected through a `..data` symlink as the kubelet does, and `pod_set_keys` to change the key list under a running Pod.
 - Seen red: with the old `subPath` mount, the new check in `tests/cluster_policy.py` fails for every admin.
 - **Not proven here:** no `dhi.io` login and no `ghcr.io` blobs in this environment, so `tests/cluster.sh` ran against a stand-in image (Ubuntu's sshd with this repo's `image/rootfs`), rendered with flux-operator 0.65.0 and kubectl but a substitute for `flux envsubst` and no schema validation. `tests/image.sh`, `tests/secrets-klogin.sh` and `tests/cluster-live.sh` were not run.
+
+**Run on kind (2026-12-26),** on `main` at 4e2ff65 (after PR #25), in a cloud session. This replaces the "Not proven here" note above, except where it says otherwise below.
+
+- **Old mount against new, side by side.** One Pod had the directory mount and one the old `subPath` mount, on Kubernetes 1.37.0. Both keys were changed at once with `kubectl apply`:
+
+  | | Directory mount | `subPath` mount |
+  |---|---|---|
+  | New key accepted | after 64 s | still refused at 95 s |
+  | Old key | refused | still accepted at 95 s |
+  | Pod restarted | no | no |
+  | Open session | stayed open | stayed open |
+
+  Deleting the Pods then ended the open sessions, and only the new key logged in afterwards, as the admin guide says.
+- **`tests/cluster-live.sh`, unmodified, passed all 26 checks** in about 3 minutes, with Flux 2.10, Istio 1.32.1 and the image automation. The key change went through Flux: new key accepted, old key refused, same Pod.
+- **`tests/cluster.sh` passed** with the render job's own image, schema validation included.
+- **Still not proven:** the real Standard Image, because there was no `dhi.io` login. Every run used the Ubuntu stand-in, so `tests/image.sh` and `tests/secrets-klogin.sh` haven't run on this change. The registry and Git server were throwaway containers (`registry:2`, Gitea), not Harbor and GitLab. The real Management Cluster is e2e section 3.
+- **`tests/kind/up.sh` was run from an edited copy,** because of that sandbox and not the script: its images were mirrored beforehand, and kind needed `failCgroupV1: false` for the kubelet (cgroup v1) and `restrict_oom_score_adj = true` for containerd (no `CAP_SYS_RESOURCE`).
